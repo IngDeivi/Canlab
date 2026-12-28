@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/project.dart';
+import '../state/auth_controller.dart';
 import '../state/project_controller.dart';
 import 'autopitch_sheet.dart';
 import 'fx_sheet.dart';
@@ -218,9 +219,161 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _showAccountSheet(AuthController auth) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final user = auth.user;
+        final photoUrl = user?.photoUrl;
+        final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (user != null) ...[
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 26,
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        backgroundImage:
+                            hasPhoto ? NetworkImage(photoUrl) : null,
+                        onBackgroundImageError: hasPhoto ? (_, __) {} : null,
+                        child: hasPhoto
+                            ? null
+                            : Text(
+                                user.initial,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              user.displayLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (user.email != null && user.email!.isNotEmpty)
+                              Text(
+                                user.email!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.white60,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      await auth.signOut();
+                    },
+                    icon: const Icon(Icons.logout, color: Colors.redAccent),
+                    label: const Text(
+                      'Cerrar sesión',
+                      style: TextStyle(color: Colors.redAccent),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Colors.redAccent),
+                    ),
+                  ),
+                ] else ...[
+                  const Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 24,
+                        backgroundColor: Color(0xFF2B313D),
+                        child: Icon(
+                          Icons.person_outline,
+                          color: Colors.white70,
+                        ),
+                      ),
+                      SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Modo invitado',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Inicia sesión con Google para asociar tu cuenta',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.white60,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      final ok = await auth.signInWithGoogle();
+                      if (!mounted) return;
+                      if (ok) {
+                        _showSnack(
+                          'Sesión iniciada como ${auth.user?.displayLabel ?? 'usuario'}.',
+                        );
+                      } else if (auth.errorMessage != null) {
+                        _showSnack(auth.errorMessage!, isError: true);
+                      }
+                    },
+                    icon: const Icon(Icons.login),
+                    label: const Text('Iniciar sesión con Google'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      auth.returnToLogin();
+                    },
+                    child: const Text('Ir a la pantalla de inicio'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = context.watch<ProjectController>();
+    final auth = context.watch<AuthController>();
+    final user = auth.user;
+    final photoUrl = user?.photoUrl;
+    final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
     final totalSec = math.max(
       30.0,
       (ctrl.project.totalSamples / kSampleRate) + 10.0,
@@ -273,6 +426,28 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: 'Ajustes',
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => _showSettingsDialog(ctrl),
+          ),
+          IconButton(
+            tooltip: user != null ? 'Cuenta (${user.displayLabel})' : 'Cuenta',
+            onPressed: () => _showAccountSheet(auth),
+            icon: user != null
+                ? CircleAvatar(
+                    radius: 13,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
+                    onBackgroundImageError: hasPhoto ? (_, __) {} : null,
+                    child: hasPhoto
+                        ? null
+                        : Text(
+                            user.initial,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.black,
+                            ),
+                          ),
+                  )
+                : const Icon(Icons.account_circle_outlined),
           ),
         ],
       ),

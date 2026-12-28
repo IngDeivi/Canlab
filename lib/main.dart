@@ -1,20 +1,49 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'auth/auth_service.dart';
+import 'state/auth_controller.dart';
 import 'state/project_controller.dart';
 import 'ui/home_screen.dart';
+import 'ui/login_screen.dart';
 
-void main() {
-  runApp(const PocketStudioApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  bool firebaseReady = false;
+  try {
+    await Firebase.initializeApp();
+    firebaseReady = true;
+  } catch (e) {
+    debugPrint('Firebase no inicializado todavía: $e');
+  }
+
+  runApp(PocketStudioApp(firebaseReady: firebaseReady));
 }
 
 class PocketStudioApp extends StatelessWidget {
-  const PocketStudioApp({super.key});
+  final bool firebaseReady;
+  final AuthBackend? authBackend;
+
+  const PocketStudioApp({
+    super.key,
+    required this.firebaseReady,
+    this.authBackend,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (_) => ProjectController(),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(
+          create: (_) => AuthController(
+            authBackend ?? FirebaseAuthBackend(isConfigured: firebaseReady),
+          ),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => ProjectController(),
+        ),
+      ],
       child: MaterialApp(
         title: 'Pocket Studio',
         debugShowCheckedModeBanner: false,
@@ -36,8 +65,18 @@ class PocketStudioApp extends StatelessWidget {
             scrolledUnderElevation: 0,
           ),
         ),
-        home: const HomeScreen(),
+        home: const AuthGate(),
       ),
     );
+  }
+}
+
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    return auth.canAccessStudio ? const HomeScreen() : const LoginScreen();
   }
 }
