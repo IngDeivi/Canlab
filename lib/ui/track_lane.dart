@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -8,6 +9,7 @@ import '../models/project.dart';
 class TrackLane extends StatelessWidget {
   final Track track;
   final bool selected;
+  final String? selectedClipId;
   final double pixelsPerSecond;
   final double timelineWidth;
   final int playheadSample;
@@ -20,6 +22,9 @@ class TrackLane extends StatelessWidget {
   final VoidCallback onOpenAutoPitch;
   final VoidCallback onDelete;
   final VoidCallback onRename;
+  final ValueChanged<String> onSelectClip;
+  final ValueChanged<String> onClipLongPress;
+  final VoidCallback onClearClipSelection;
   final void Function(String clipId, int newStartSample) onMoveClip;
   final ValueChanged<int> onSeek;
 
@@ -30,6 +35,7 @@ class TrackLane extends StatelessWidget {
     super.key,
     required this.track,
     required this.selected,
+    required this.selectedClipId,
     required this.pixelsPerSecond,
     required this.timelineWidth,
     required this.playheadSample,
@@ -42,6 +48,9 @@ class TrackLane extends StatelessWidget {
     required this.onOpenAutoPitch,
     required this.onDelete,
     required this.onRename,
+    required this.onSelectClip,
+    required this.onClipLongPress,
+    required this.onClearClipSelection,
     required this.onMoveClip,
     required this.onSeek,
   });
@@ -112,7 +121,8 @@ class TrackLane extends StatelessWidget {
                           padding: EdgeInsets.zero,
                           iconSize: 15,
                           tooltip: 'Eliminar pista',
-                          icon: const Icon(Icons.delete_outline, color: Colors.white54),
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.white54),
                           onPressed: onDelete,
                         ),
                       ),
@@ -151,13 +161,16 @@ class TrackLane extends StatelessWidget {
                   ),
                   Row(
                     children: [
-                      const Icon(Icons.volume_up, size: 13, color: Colors.white54),
+                      const Icon(Icons.volume_up,
+                          size: 13, color: Colors.white54),
                       Expanded(
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
                             trackHeight: 2.5,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                            thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 5.5),
+                            overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 10),
                           ),
                           child: Slider(
                             value: track.volume.clamp(0.0, 1.5),
@@ -171,7 +184,9 @@ class TrackLane extends StatelessWidget {
                   ),
                   Row(
                     children: [
-                      const Text('L', style: TextStyle(fontSize: 9, color: Colors.white38)),
+                      const Text('L',
+                          style:
+                              TextStyle(fontSize: 9, color: Colors.white38)),
                       Expanded(
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
@@ -179,8 +194,10 @@ class TrackLane extends StatelessWidget {
                             activeTrackColor: Colors.white38,
                             inactiveTrackColor: Colors.white24,
                             thumbColor: Colors.white70,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4.5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 9),
+                            thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 4.5),
+                            overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 9),
                           ),
                           child: Slider(
                             value: track.pan.clamp(-1.0, 1.0),
@@ -190,7 +207,9 @@ class TrackLane extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const Text('R', style: TextStyle(fontSize: 9, color: Colors.white38)),
+                      const Text('R',
+                          style:
+                              TextStyle(fontSize: 9, color: Colors.white38)),
                     ],
                   ),
                 ],
@@ -201,8 +220,10 @@ class TrackLane extends StatelessWidget {
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) {
+              onClearClipSelection();
               onSelect();
-              final double sec = (details.localPosition.dx / pixelsPerSecond).clamp(0.0, 36000.0);
+              final double sec = (details.localPosition.dx / pixelsPerSecond)
+                  .clamp(0.0, 36000.0);
               onSeek((sec * kSampleRate).round());
             },
             child: SizedBox(
@@ -210,7 +231,7 @@ class TrackLane extends StatelessWidget {
               height: laneHeight,
               child: Stack(
                 children: [
-                  // Subtle vertical second markers
+                  // Subtle vertical time markers
                   CustomPaint(
                     size: Size(timelineWidth, laneHeight),
                     painter: _GridPainter(pixelsPerSecond: pixelsPerSecond),
@@ -220,8 +241,11 @@ class TrackLane extends StatelessWidget {
                     _ClipWidget(
                       clip: clip,
                       color: trackColor,
+                      selected: clip.id == selectedClipId,
                       pixelsPerSecond: pixelsPerSecond,
                       laneHeight: laneHeight,
+                      onTap: () => onSelectClip(clip.id),
+                      onLongPress: () => onClipLongPress(clip.id),
                       onMove: (newStart) => onMoveClip(clip.id, newStart),
                     ),
                   // Playhead line
@@ -290,15 +314,21 @@ class _SmallToggle extends StatelessWidget {
 class _ClipWidget extends StatefulWidget {
   final Clip clip;
   final Color color;
+  final bool selected;
   final double pixelsPerSecond;
   final double laneHeight;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
   final ValueChanged<int> onMove;
 
   const _ClipWidget({
     required this.clip,
     required this.color,
+    required this.selected,
     required this.pixelsPerSecond,
     required this.laneHeight,
+    required this.onTap,
+    required this.onLongPress,
     required this.onMove,
   });
 
@@ -311,8 +341,10 @@ class _ClipWidgetState extends State<_ClipWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final double baseLeft = (widget.clip.startSample / kSampleRate) * widget.pixelsPerSecond;
-    final double width = (widget.clip.length / kSampleRate) * widget.pixelsPerSecond;
+    final double baseLeft =
+        (widget.clip.startSample / kSampleRate) * widget.pixelsPerSecond;
+    final double width =
+        (widget.clip.length / kSampleRate) * widget.pixelsPerSecond;
     final double left = (baseLeft + _dragDeltaPx).clamp(0.0, double.infinity);
 
     return Positioned(
@@ -321,23 +353,30 @@ class _ClipWidgetState extends State<_ClipWidget> {
       width: width < 8 ? 8 : width,
       height: widget.laneHeight - 16,
       child: GestureDetector(
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
         onHorizontalDragUpdate: (details) {
           setState(() {
             _dragDeltaPx += details.delta.dx;
           });
         },
         onHorizontalDragEnd: (_) {
-          final double newLeft = (baseLeft + _dragDeltaPx).clamp(0.0, double.infinity);
-          final int newStart = ((newLeft / widget.pixelsPerSecond) * kSampleRate).round();
+          final double newLeft =
+              (baseLeft + _dragDeltaPx).clamp(0.0, double.infinity);
+          final int newStart =
+              ((newLeft / widget.pixelsPerSecond) * kSampleRate).round();
           setState(() => _dragDeltaPx = 0.0);
           widget.onMove(newStart);
         },
         onHorizontalDragCancel: () => setState(() => _dragDeltaPx = 0.0),
         child: Container(
           decoration: BoxDecoration(
-            color: widget.color.withValues(alpha: 0.24),
+            color: widget.color.withValues(alpha: widget.selected ? 0.36 : 0.24),
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: widget.color, width: 1.2),
+            border: Border.all(
+              color: widget.selected ? Colors.white : widget.color,
+              width: widget.selected ? 2.0 : 1.2,
+            ),
           ),
           clipBehavior: ui.Clip.antiAlias,
           child: Stack(
@@ -345,8 +384,10 @@ class _ClipWidgetState extends State<_ClipWidget> {
               Positioned.fill(
                 child: CustomPaint(
                   painter: _WaveformPainter(
+                    samples: widget.clip.samples,
                     peaks: widget.clip.peaks,
                     color: widget.color.withValues(alpha: 0.9),
+                    pixelsPerSecond: widget.pixelsPerSecond,
                   ),
                 ),
               ),
@@ -375,25 +416,62 @@ class _ClipWidgetState extends State<_ClipWidget> {
 }
 
 class _WaveformPainter extends CustomPainter {
+  final Float32List samples;
   final Float32List peaks;
   final Color color;
+  final double pixelsPerSecond;
 
-  _WaveformPainter({required this.peaks, required this.color});
+  _WaveformPainter({
+    required this.samples,
+    required this.peaks,
+    required this.color,
+    required this.pixelsPerSecond,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (peaks.isEmpty || size.width <= 0 || size.height <= 0) return;
+    if (size.width <= 0 || size.height <= 0) return;
+    final bool useHighDetail = pixelsPerSecond > 100.0 && samples.isNotEmpty;
+    if (!useHighDetail && peaks.isEmpty) return;
+
     final paint = Paint()
       ..color = color
       ..strokeWidth = 1.0
       ..isAntiAlias = false;
 
-    final int buckets = peaks.length ~/ 2;
     final double midY = size.height * 0.54;
     final double halfH = size.height * 0.42;
     final int cols = size.width.ceil();
+    final Rect bounds = canvas.getLocalClipBounds();
+    final int startX = math.max(0, bounds.left.floor());
+    final int endX = math.min(cols, bounds.right.ceil());
+    if (startX >= endX) return;
 
-    for (int x = 0; x < cols; x++) {
+    if (useHighDetail) {
+      final int totalSamples = samples.length;
+      for (int x = startX; x < endX; x++) {
+        final int startS = (x * totalSamples) ~/ cols;
+        int endS = ((x + 1) * totalSamples) ~/ cols;
+        if (endS <= startS) endS = startS + 1;
+        if (endS > totalSamples) endS = totalSamples;
+
+        double mn = 0.0;
+        double mx = 0.0;
+        for (int i = startS; i < endS; i++) {
+          final double v = samples[i];
+          if (v < mn) mn = v;
+          if (v > mx) mx = v;
+        }
+        final double y1 = midY - mx * halfH;
+        final double y2 = midY - mn * halfH;
+        canvas.drawLine(
+            Offset(x.toDouble(), y1), Offset(x.toDouble(), y2), paint);
+      }
+      return;
+    }
+
+    final int buckets = peaks.length ~/ 2;
+    for (int x = startX; x < endX; x++) {
       final int startB = (x * buckets) ~/ cols;
       int endB = ((x + 1) * buckets) ~/ cols;
       if (endB <= startB) endB = startB + 1;
@@ -409,13 +487,17 @@ class _WaveformPainter extends CustomPainter {
       }
       final double y1 = midY - mx * halfH;
       final double y2 = midY - mn * halfH;
-      canvas.drawLine(Offset(x.toDouble(), y1), Offset(x.toDouble(), y2), paint);
+      canvas.drawLine(
+          Offset(x.toDouble(), y1), Offset(x.toDouble(), y2), paint);
     }
   }
 
   @override
   bool shouldRepaint(covariant _WaveformPainter oldDelegate) =>
-      oldDelegate.peaks != peaks || oldDelegate.color != color;
+      oldDelegate.samples != samples ||
+      oldDelegate.peaks != peaks ||
+      oldDelegate.color != color ||
+      oldDelegate.pixelsPerSecond != pixelsPerSecond;
 }
 
 class _GridPainter extends CustomPainter {
@@ -428,10 +510,30 @@ class _GridPainter extends CustomPainter {
     final paint = Paint()
       ..color = Colors.white.withValues(alpha: 0.06)
       ..strokeWidth = 1.0;
-    final int totalSecs = (size.width / pixelsPerSecond).ceil();
-    for (int s = 0; s <= totalSecs; s++) {
+    final subPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.03)
+      ..strokeWidth = 1.0;
+
+    final Rect bounds = canvas.getLocalClipBounds();
+    final int startSec =
+        math.max(0, (bounds.left / pixelsPerSecond).floor() - 1);
+    final int endSec =
+        math.min((size.width / pixelsPerSecond).ceil(),
+            (bounds.right / pixelsPerSecond).ceil() + 1);
+
+    final int subDivs = pixelsPerSecond >= 220
+        ? 4
+        : (pixelsPerSecond >= 110 ? 2 : 1);
+
+    for (int s = startSec; s <= endSec; s++) {
       final double x = s * pixelsPerSecond;
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+      if (subDivs > 1 && s < endSec) {
+        for (int k = 1; k < subDivs; k++) {
+          final double sx = (s + k / subDivs) * pixelsPerSecond;
+          canvas.drawLine(Offset(sx, 0), Offset(sx, size.height), subPaint);
+        }
+      }
     }
   }
 

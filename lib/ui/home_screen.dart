@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../audio/exporter.dart';
 import '../models/project.dart';
 import '../state/auth_controller.dart';
 import '../state/project_controller.dart';
@@ -19,6 +20,11 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _hScroll = ScrollController();
+  final GlobalKey _timelineKey = GlobalKey();
+  final Map<int, Offset> _pointers = {};
+  double? _pinchStartDist;
+  double _pinchStartPps = 60.0;
+  double _pinchFocalTimeSec = 0.0;
 
   @override
   void dispose() {
@@ -37,11 +43,17 @@ class _HomeScreenState extends State<HomeScreen> {
     return '$mm:$ss.$tenths';
   }
 
-  void _showSnack(String msg, {bool isError = false}) {
+  String _formatDurationShort(int samples) {
+    final double sec = samples / kSampleRate;
+    return '${sec.toStringAsFixed(1)}s';
+  }
+
+  void _showSnack(String msg, {bool isError = false, Duration? duration}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
+        duration: duration ?? const Duration(seconds: 3),
         backgroundColor: isError ? Colors.red.shade800 : null,
       ),
     );
@@ -128,6 +140,104 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _showRenameClipDialog(
+    ProjectController ctrl,
+    String trackId,
+    Clip clip,
+  ) {
+    final textCtrl = TextEditingController(text: clip.name);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Renombrar fragmento'),
+        content: TextField(
+          controller: textCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              ctrl.renameClip(trackId, clip.id, textCtrl.text);
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _deleteClip(ProjectController ctrl, String trackId, String clipId) {
+    final removed = ctrl.removeClip(trackId, clipId);
+    if (removed == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Fragmento "${removed.name}" eliminado'),
+        action: SnackBarAction(
+          label: 'Deshacer',
+          onPressed: () => ctrl.restoreClip(trackId, removed),
+        ),
+      ),
+    );
+  }
+
+  void _showClipActionsSheet(
+    ProjectController ctrl,
+    String trackId,
+    Clip clip,
+  ) {
+    ctrl.selectClip(trackId, clip.id);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  clip.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text('Duración: ${_formatDurationShort(clip.length)}'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Renombrar fragmento'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _showRenameClipDialog(ctrl, trackId, clip);
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: Colors.redAccent,
+                ),
+                title: const Text(
+                  'Eliminar fragmento',
+                  style: TextStyle(color: Colors.redAccent),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _deleteClip(ctrl, trackId, clip.id);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showSettingsDialog(ProjectController ctrl) {
     double latency = ctrl.latencyCompMs;
     showDialog<void>(
@@ -173,48 +283,112 @@ class _HomeScreenState extends State<HomeScreen> {
       _showSnack('Primero graba o importa una pista.', isError: true);
       return;
     }
+    ExportFormat format = ExportFormat.wav;
+    int mp3Bitrate = 192;
+
     showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(
-                title: Text(
-                  'Exportar mezcla (WAV 16-bit)',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final isMp3 = format == ExportFormat.mp3;
+          final ext = format.extension;
+          final title = isMp3
+              ? 'Exportar mezcla (MP3 · $mp3Bitrate kbps)'
+              : 'Exportar mezcla (WAV 16-bit)';
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SegmentedButton<ExportFormat>(
+                    segments: const [
+                      ButtonSegment<ExportFormat>(
+                        value: ExportFormat.wav,
+                        label: Text('WAV'),
+                        icon: Icon(Icons.high_quality_outlined),
+                      ),
+                      ButtonSegment<ExportFormat>(
+                        value: ExportFormat.mp3,
+                        label: Text('MP3'),
+                        icon: Icon(Icons.audio_file_outlined),
+                      ),
+                    ],
+                    selected: {format},
+                    onSelectionChanged: (sel) {
+                      setSheetState(() => format = sel.first);
+                    },
+                  ),
+                  if (isMp3) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Calidad MP3',
+                      style: TextStyle(fontSize: 12.5, color: Colors.white60),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: kMp3Bitrates.map((b) {
+                        return ChoiceChip(
+                          label: Text('$b kbps'),
+                          selected: mp3Bitrate == b,
+                          onSelected: (_) {
+                            setSheetState(() => mp3Bitrate = b);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.save_alt),
+                    title: const Text('Guardar en el dispositivo'),
+                    subtitle: Text('Elegir carpeta y nombre (.$ext)'),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      final res = await ctrl.exportSave(
+                        format: format,
+                        mp3BitrateKbps: mp3Bitrate,
+                      );
+                      if (res == null) return;
+                      if (res.startsWith('OK:')) {
+                        _showSnack('Mezcla $ext guardada correctamente.');
+                      } else {
+                        _showSnack(res, isError: true);
+                      }
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.share),
+                    title: const Text('Compartir'),
+                    subtitle: Text('Enviar mezcla.$ext a otra app'),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      final err = await ctrl.exportShare(
+                        format: format,
+                        mp3BitrateKbps: mp3Bitrate,
+                      );
+                      if (err != null) _showSnack(err, isError: true);
+                    },
+                  ),
+                ],
               ),
-              ListTile(
-                leading: const Icon(Icons.save_alt),
-                title: const Text('Guardar en el dispositivo'),
-                subtitle: const Text('Elegir carpeta y nombre (.wav)'),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final res = await ctrl.exportSave();
-                  if (res == null) return;
-                  if (res.startsWith('OK:')) {
-                    _showSnack('Mezcla guardada correctamente.');
-                  } else {
-                    _showSnack(res, isError: true);
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.share),
-                title: const Text('Compartir'),
-                subtitle: const Text('Enviar mezcla.wav a otra app'),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final err = await ctrl.exportShare();
-                  if (err != null) _showSnack(err, isError: true);
-                },
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -241,7 +415,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         backgroundColor: Theme.of(context).colorScheme.primary,
                         backgroundImage:
                             hasPhoto ? NetworkImage(photoUrl) : null,
-                        onBackgroundImageError: hasPhoto ? (_, __) {} : null,
+                        onBackgroundImageError: hasPhoto ? (_, _) {} : null,
                         child: hasPhoto
                             ? null
                             : Text(
@@ -367,6 +541,72 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Offset _toTimelineLocal(Offset globalPos) {
+    final ctx = _timelineKey.currentContext;
+    if (ctx != null) {
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        return box.globalToLocal(globalPos);
+      }
+    }
+    return globalPos;
+  }
+
+  void _onPointerDown(PointerDownEvent event, ProjectController ctrl) {
+    final wasPinching = _pointers.length >= 2;
+    _pointers[event.pointer] = event.position;
+    if (_pointers.length == 2) {
+      final pts = _pointers.values.toList();
+      final p1 = _toTimelineLocal(pts[0]);
+      final p2 = _toTimelineLocal(pts[1]);
+      _pinchStartDist = (p1 - p2).distance.clamp(1.0, double.infinity);
+      _pinchStartPps = ctrl.pixelsPerSecond;
+      final focalX = (p1.dx + p2.dx) * 0.5;
+      final scrollOff = _hScroll.hasClients ? _hScroll.offset : 0.0;
+      _pinchFocalTimeSec =
+          (scrollOff + focalX - TrackLane.headerWidth).clamp(0.0, double.infinity) /
+              _pinchStartPps;
+      setState(() {});
+    } else if (!wasPinching && _pointers.length > 2) {
+      setState(() {});
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent event, ProjectController ctrl) {
+    if (!_pointers.containsKey(event.pointer)) return;
+    _pointers[event.pointer] = event.position;
+    if (_pointers.length == 2 && _pinchStartDist != null) {
+      final pts = _pointers.values.toList();
+      final p1 = _toTimelineLocal(pts[0]);
+      final p2 = _toTimelineLocal(pts[1]);
+      final currDist = (p1 - p2).distance.clamp(1.0, double.infinity);
+      final newPps =
+          (_pinchStartPps * (currDist / _pinchStartDist!)).clamp(15.0, 600.0);
+      ctrl.setZoom(newPps);
+
+      final focalX = (p1.dx + p2.dx) * 0.5;
+      final targetOffset =
+          (_pinchFocalTimeSec * newPps - (focalX - TrackLane.headerWidth))
+              .clamp(0.0, double.infinity);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_hScroll.hasClients) return;
+        final maxExtent = _hScroll.position.maxScrollExtent;
+        _hScroll.jumpTo(targetOffset.clamp(0.0, maxExtent));
+      });
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    final hadPinch = _pointers.length >= 2;
+    _pointers.remove(event.pointer);
+    if (_pointers.length < 2) {
+      _pinchStartDist = null;
+      if (hadPinch) {
+        setState(() {});
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = context.watch<ProjectController>();
@@ -374,6 +614,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final user = auth.user;
     final photoUrl = user?.photoUrl;
     final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
+    final selectedClip = ctrl.selectedClip;
+    final selectedClipTrackId = ctrl.selectedClipTrackId;
+    final isPinching = _pointers.length >= 2;
+    final scrollPhysics = isPinching ? const NeverScrollableScrollPhysics() : null;
+
     final totalSec = math.max(
       30.0,
       (ctrl.project.totalSamples / kSampleRate) + 10.0,
@@ -385,7 +630,7 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('Pocket Studio'),
+            const Text('Canlab'),
             if (ctrl.isRendering) ...[
               const SizedBox(width: 10),
               const SizedBox(
@@ -418,7 +663,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   },
           ),
           IconButton(
-            tooltip: 'Exportar WAV',
+            tooltip: 'Exportar audio',
             icon: const Icon(Icons.file_download_outlined),
             onPressed: ctrl.isRecording ? null : () => _showExportSheet(ctrl),
           ),
@@ -435,7 +680,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     radius: 13,
                     backgroundColor: Theme.of(context).colorScheme.primary,
                     backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
-                    onBackgroundImageError: hasPhoto ? (_, __) {} : null,
+                    onBackgroundImageError: hasPhoto ? (_, _) {} : null,
                     child: hasPhoto
                         ? null
                         : Text(
@@ -453,7 +698,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: Column(
         children: [
-          // Main timeline area
+          // Main timeline area with two-finger pinch-to-zoom listener
           Expanded(
             child: ctrl.tracks.isEmpty
                 ? Center(
@@ -465,121 +710,226 @@ class _HomeScreenState extends State<HomeScreen> {
                           ?.copyWith(color: Colors.white54),
                     ),
                   )
-                : SingleChildScrollView(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Scrollable synchronized track area (header + timeline inside single horizontal scroll)
-                        Expanded(
-                          child: SingleChildScrollView(
-                            controller: _hScroll,
-                            scrollDirection: Axis.horizontal,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                // Ruler row
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: TrackLane.headerWidth,
-                                      height: 26,
-                                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                                      alignment: Alignment.centerLeft,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFF15181E),
-                                        border: Border(
-                                          right: BorderSide(color: Colors.white12),
-                                          bottom: BorderSide(color: Colors.white12),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const Text(
-                                            'PISTAS',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 0.8,
-                                              color: Colors.white54,
-                                            ),
-                                          ),
-                                          const Spacer(),
-                                          GestureDetector(
-                                            onTap: () => ctrl.setZoom(ctrl.pixelsPerSecond - 20),
-                                            child: const Icon(Icons.zoom_out, size: 16, color: Colors.white54),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          GestureDetector(
-                                            onTap: () => ctrl.setZoom(ctrl.pixelsPerSecond + 20),
-                                            child: const Icon(Icons.zoom_in, size: 16, color: Colors.white54),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    GestureDetector(
-                                      onTapUp: (details) {
-                                        final double sec =
-                                            (details.localPosition.dx / ctrl.pixelsPerSecond)
-                                                .clamp(0.0, 36000.0);
-                                        ctrl.seek((sec * kSampleRate).round());
-                                      },
-                                      child: Container(
-                                        width: timelineWidth,
+                : Listener(
+                    key: _timelineKey,
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (e) => _onPointerDown(e, ctrl),
+                    onPointerMove: (e) => _onPointerMove(e, ctrl),
+                    onPointerUp: _onPointerEnd,
+                    onPointerCancel: _onPointerEnd,
+                    child: SingleChildScrollView(
+                      physics: scrollPhysics,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Scrollable synchronized track area
+                          Expanded(
+                            child: SingleChildScrollView(
+                              controller: _hScroll,
+                              scrollDirection: Axis.horizontal,
+                              physics: scrollPhysics,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Ruler row
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: TrackLane.headerWidth,
                                         height: 26,
-                                        color: const Color(0xFF15181E),
-                                        child: Stack(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8),
+                                        alignment: Alignment.centerLeft,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFF15181E),
+                                          border: Border(
+                                            right: BorderSide(
+                                                color: Colors.white12),
+                                            bottom: BorderSide(
+                                                color: Colors.white12),
+                                          ),
+                                        ),
+                                        child: Row(
                                           children: [
-                                            CustomPaint(
-                                              size: Size(timelineWidth, 26),
-                                              painter: _RulerPainter(
-                                                pixelsPerSecond: ctrl.pixelsPerSecond,
+                                            const Text(
+                                              'PISTAS',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.8,
+                                                color: Colors.white54,
                                               ),
                                             ),
-                                            Positioned(
-                                              left: playheadX - 4,
-                                              top: 16,
-                                              child: const Icon(
-                                                Icons.arrow_drop_down,
-                                                size: 16,
-                                                color: Colors.redAccent,
-                                              ),
+                                            const Spacer(),
+                                            GestureDetector(
+                                              onTap: () => ctrl.setZoom(
+                                                  ctrl.pixelsPerSecond / 1.35),
+                                              child: const Icon(Icons.zoom_out,
+                                                  size: 16,
+                                                  color: Colors.white54),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            GestureDetector(
+                                              onTap: () => ctrl.setZoom(
+                                                  ctrl.pixelsPerSecond * 1.35),
+                                              child: const Icon(Icons.zoom_in,
+                                                  size: 16,
+                                                  color: Colors.white54),
                                             ),
                                           ],
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                                // Track lanes
-                                for (final track in ctrl.tracks)
-                                  TrackLane(
-                                    track: track,
-                                    selected: track.id == ctrl.selectedTrackId,
-                                    pixelsPerSecond: ctrl.pixelsPerSecond,
-                                    timelineWidth: timelineWidth,
-                                    playheadSample: ctrl.playheadSample,
-                                    onSelect: () => ctrl.selectTrack(track.id),
-                                    onToggleMute: () => ctrl.toggleMute(track.id),
-                                    onToggleSolo: () => ctrl.toggleSolo(track.id),
-                                    onVolumeChanged: (v) => ctrl.setTrackVolume(track.id, v),
-                                    onPanChanged: (p) => ctrl.setTrackPan(track.id, p),
-                                    onOpenFx: () => _openTrackFx(ctrl, track),
-                                    onOpenAutoPitch: () => _openAutoPitch(ctrl, track),
-                                    onDelete: () => ctrl.removeTrack(track.id),
-                                    onRename: () => _showRenameDialog(ctrl, track),
-                                    onMoveClip: (clipId, start) =>
-                                        ctrl.moveClip(track.id, clipId, start),
-                                    onSeek: (sample) => ctrl.seek(sample),
+                                      GestureDetector(
+                                        onTapUp: (details) {
+                                          final double sec =
+                                              (details.localPosition.dx /
+                                                      ctrl.pixelsPerSecond)
+                                                  .clamp(0.0, 36000.0);
+                                          ctrl.seek((sec * kSampleRate).round());
+                                        },
+                                        child: Container(
+                                          width: timelineWidth,
+                                          height: 26,
+                                          color: const Color(0xFF15181E),
+                                          child: Stack(
+                                            children: [
+                                              CustomPaint(
+                                                size: Size(timelineWidth, 26),
+                                                painter: _RulerPainter(
+                                                  pixelsPerSecond:
+                                                      ctrl.pixelsPerSecond,
+                                                ),
+                                              ),
+                                              Positioned(
+                                                left: playheadX - 4,
+                                                top: 16,
+                                                child: const Icon(
+                                                  Icons.arrow_drop_down,
+                                                  size: 16,
+                                                  color: Colors.redAccent,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                const SizedBox(height: 80),
-                              ],
+                                  // Track lanes
+                                  for (final track in ctrl.tracks)
+                                    TrackLane(
+                                      track: track,
+                                      selected: track.id == ctrl.selectedTrackId,
+                                      selectedClipId:
+                                          track.id == selectedClipTrackId
+                                              ? ctrl.selectedClipId
+                                              : null,
+                                      pixelsPerSecond: ctrl.pixelsPerSecond,
+                                      timelineWidth: timelineWidth,
+                                      playheadSample: ctrl.playheadSample,
+                                      onSelect: () => ctrl.selectTrack(track.id),
+                                      onToggleMute: () =>
+                                          ctrl.toggleMute(track.id),
+                                      onToggleSolo: () =>
+                                          ctrl.toggleSolo(track.id),
+                                      onVolumeChanged: (v) =>
+                                          ctrl.setTrackVolume(track.id, v),
+                                      onPanChanged: (p) =>
+                                          ctrl.setTrackPan(track.id, p),
+                                      onOpenFx: () => _openTrackFx(ctrl, track),
+                                      onOpenAutoPitch: () =>
+                                          _openAutoPitch(ctrl, track),
+                                      onDelete: () => ctrl.removeTrack(track.id),
+                                      onRename: () =>
+                                          _showRenameDialog(ctrl, track),
+                                      onSelectClip: (clipId) =>
+                                          ctrl.selectClip(track.id, clipId),
+                                      onClipLongPress: (clipId) {
+                                        for (final c in track.clips) {
+                                          if (c.id == clipId) {
+                                            _showClipActionsSheet(
+                                                ctrl, track.id, c);
+                                            break;
+                                          }
+                                        }
+                                      },
+                                      onClearClipSelection:
+                                          ctrl.clearClipSelection,
+                                      onMoveClip: (clipId, start) =>
+                                          ctrl.moveClip(track.id, clipId, start),
+                                      onSeek: (sample) => ctrl.seek(sample),
+                                    ),
+                                  const SizedBox(height: 80),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
           ),
+          // Contextual bar for selected clip
+          if (selectedClip != null &&
+              selectedClipTrackId != null &&
+              !ctrl.isRecording)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+              decoration: const BoxDecoration(
+                color: Color(0xFF1D222B),
+                border: Border(top: BorderSide(color: Colors.white12)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.graphic_eq,
+                      size: 16, color: Colors.white70),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${selectedClip.name} · ${_formatDurationShort(selectedClip.length)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Renombrar fragmento',
+                    icon: const Icon(Icons.edit_outlined, size: 19),
+                    onPressed: () => _showRenameClipDialog(
+                      ctrl,
+                      selectedClipTrackId,
+                      selectedClip,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _deleteClip(
+                      ctrl,
+                      selectedClipTrackId,
+                      selectedClip.id,
+                    ),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: Colors.redAccent,
+                    ),
+                    label: const Text(
+                      'Eliminar',
+                      style: TextStyle(color: Colors.redAccent),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Cerrar',
+                    icon: const Icon(Icons.close, size: 18, color: Colors.white54),
+                    onPressed: ctrl.clearClipSelection,
+                  ),
+                ],
+              ),
+            ),
           // Input level meter while recording
           if (ctrl.isRecording)
             Container(
@@ -608,7 +958,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   // Time display
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
                       color: const Color(0xFF1E232B),
                       borderRadius: BorderRadius.circular(8),
@@ -623,6 +974,28 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   const Spacer(),
+                  // Live mic monitor toggle
+                  IconButton(
+                    tooltip: 'Monitoreo de voz (usa auriculares)',
+                    onPressed: () async {
+                      await ctrl.toggleMonitor();
+                      if (ctrl.monitorEnabled && mounted) {
+                        _showSnack(
+                          'Monitoreo activado (usa auriculares para evitar eco)',
+                          duration: const Duration(seconds: 2),
+                        );
+                      }
+                    },
+                    icon: Icon(
+                      ctrl.monitorEnabled
+                          ? Icons.headphones
+                          : Icons.headset_off_outlined,
+                      color: ctrl.monitorEnabled
+                          ? Theme.of(context).colorScheme.primary
+                          : Colors.white60,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   // Rewind
                   IconButton(
                     iconSize: 30,
@@ -640,7 +1013,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       foregroundColor: Colors.black,
                     ),
                     icon: Icon(ctrl.isPlaying ? Icons.pause : Icons.play_arrow),
-                    onPressed: ctrl.isRecording ? null : () => ctrl.togglePlayPause(),
+                    onPressed:
+                        ctrl.isRecording ? null : () => ctrl.togglePlayPause(),
                   ),
                   const SizedBox(width: 12),
                   // Record
@@ -653,7 +1027,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           : Colors.red.shade900,
                       foregroundColor: Colors.white,
                     ),
-                    icon: Icon(ctrl.isRecording ? Icons.stop : Icons.fiber_manual_record),
+                    icon: Icon(
+                        ctrl.isRecording ? Icons.stop : Icons.fiber_manual_record),
                     onPressed: () async {
                       final err = await ctrl.toggleRecord();
                       if (err != null) _showSnack(err, isError: true);
@@ -666,7 +1041,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       floatingActionButton: Padding(
-        padding: const EdgeInsets.only(bottom: 74),
+        padding: EdgeInsets.only(
+          bottom: selectedClip != null && !ctrl.isRecording ? 124 : 74,
+        ),
         child: FloatingActionButton.extended(
           onPressed: ctrl.isRecording ? null : () => ctrl.addTrack(),
           icon: const Icon(Icons.add),
@@ -691,10 +1068,22 @@ class _RulerPainter extends CustomPainter {
       ..color = Colors.white12
       ..strokeWidth = 1.0;
 
-    final int totalSecs = (size.width / pixelsPerSecond).ceil();
-    final int labelStep = pixelsPerSecond < 35 ? 5 : (pixelsPerSecond < 60 ? 2 : 1);
+    final Rect bounds = canvas.getLocalClipBounds();
+    final int startSec =
+        math.max(0, (bounds.left / pixelsPerSecond).floor() - 1);
+    final int endSec = math.min(
+      (size.width / pixelsPerSecond).ceil(),
+      (bounds.right / pixelsPerSecond).ceil() + 1,
+    );
 
-    for (int s = 0; s <= totalSecs; s++) {
+    final int labelStep =
+        pixelsPerSecond < 35 ? 5 : (pixelsPerSecond < 60 ? 2 : 1);
+    final int subDivs = pixelsPerSecond >= 160
+        ? 4
+        : (pixelsPerSecond >= 100 ? 2 : 1);
+    final bool labelHalfSec = pixelsPerSecond >= 160;
+
+    for (int s = startSec; s <= endSec; s++) {
       final double x = s * pixelsPerSecond;
       final bool major = s % labelStep == 0;
       canvas.drawLine(
@@ -716,6 +1105,34 @@ class _RulerPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         )..layout();
         tp.paint(canvas, Offset(x + 3, 2));
+      }
+
+      if (subDivs > 1 && s < endSec) {
+        for (int k = 1; k < subDivs; k++) {
+          final double frac = k / subDivs;
+          final double sx = (s + frac) * pixelsPerSecond;
+          final bool isHalf = (frac - 0.5).abs() < 1e-6;
+          canvas.drawLine(
+            Offset(sx, isHalf ? size.height - 8 : size.height - 5),
+            Offset(sx, size.height),
+            subTickPaint,
+          );
+          if (labelHalfSec && isHalf) {
+            final mins = s ~/ 60;
+            final secs = s % 60;
+            final label = mins > 0
+                ? '$mins:${secs.toString().padLeft(2, '0')}.5'
+                : '$secs.5s';
+            final tp = TextPainter(
+              text: TextSpan(
+                text: label,
+                style: const TextStyle(fontSize: 8, color: Colors.white38),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            tp.paint(canvas, Offset(sx + 2, 3));
+          }
+        }
       }
     }
   }

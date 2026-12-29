@@ -4,7 +4,12 @@ import 'dart:io';
 import 'package:just_audio/just_audio.dart';
 
 class PlayerService {
-  final AudioPlayer _player = AudioPlayer();
+  // Disable automatic audio-focus interruptions so backing tracks keep playing
+  // cleanly while recording voice with AudioRecord.
+  final AudioPlayer _player = AudioPlayer(
+    handleInterruptions: false,
+    handleAudioSessionActivation: false,
+  );
   String? _loadedPath;
 
   Stream<Duration> get positionStream => _player.positionStream;
@@ -26,12 +31,16 @@ class PlayerService {
     }
   }
 
+  /// Starts playback without blocking on completion so overdub recording can
+  /// start simultaneously with backing audio.
   Future<void> play({Duration? from}) async {
     if (_loadedPath == null) return;
     if (from != null) {
+      final dur = _player.duration;
+      if (dur != null && from >= dur) return;
       await _player.seek(from);
     }
-    await _player.play();
+    unawaited(_player.play());
   }
 
   Future<void> pause() async {

@@ -45,7 +45,7 @@ class PocketStudioApp extends StatelessWidget {
         ),
       ],
       child: MaterialApp(
-        title: 'Pocket Studio',
+        title: 'Canlab',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,

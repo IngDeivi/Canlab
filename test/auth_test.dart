@@ -162,7 +162,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Pocket Studio'), findsOneWidget);
+    expect(find.text('Canlab'), findsOneWidget);
     expect(find.text('Continuar con Google'), findsOneWidget);
     expect(find.text('Continuar sin cuenta'), findsOneWidget);
 

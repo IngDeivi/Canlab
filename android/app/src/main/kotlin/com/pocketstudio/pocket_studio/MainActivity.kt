@@ -19,8 +19,12 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channelName = "pocket_studio/decoder"
+    private val recorderChannelName = "pocket_studio/recorder"
+    private val encoderChannelName = "pocket_studio/encoder"
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val studioRecorder = StudioRecorder()
+    private val mp3Encoder = Mp3Encoder()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -51,9 +55,93 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, recorderChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val path = call.argument<String>("path")
+                        val sampleRate = call.argument<Int>("sampleRate") ?: 44100
+                        val monitor = call.argument<Boolean>("monitor") ?: false
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "Ruta de grabación vacía.", null)
+                            return@setMethodCallHandler
+                        }
+                        executor.execute {
+                            try {
+                                studioRecorder.start(path, sampleRate, monitor)
+                                mainHandler.post { result.success(null) }
+                            } catch (e: Exception) {
+                                mainHandler.post {
+                                    result.error(
+                                        "RECORD_ERROR",
+                                        e.message ?: "Error al iniciar la grabación.",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    "stop" -> {
+                        executor.execute {
+                            try {
+                                val path = studioRecorder.stop()
+                                mainHandler.post { result.success(mapOf("path" to path)) }
+                            } catch (e: Exception) {
+                                mainHandler.post {
+                                    result.error(
+                                        "RECORD_ERROR",
+                                        e.message ?: "Error al detener la grabación.",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    "setMonitor" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        studioRecorder.setMonitorEnabled(enabled)
+                        result.success(null)
+                    }
+                    "getAmplitude" -> {
+                        result.success(studioRecorder.currentLevel)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, encoderChannelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "encodeWavToMp3") {
+                    val wavPath = call.argument<String>("wavPath")
+                    val mp3Path = call.argument<String>("mp3Path")
+                    val bitrateKbps = call.argument<Int>("bitrateKbps") ?: 192
+                    if (wavPath.isNullOrBlank() || mp3Path.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Rutas de codificación vacías.", null)
+                        return@setMethodCallHandler
+                    }
+                    executor.execute {
+                        try {
+                            mp3Encoder.encodeWavToMp3(wavPath, mp3Path, bitrateKbps)
+                            mainHandler.post { result.success(mapOf("path" to mp3Path)) }
+                        } catch (e: Exception) {
+                            mainHandler.post {
+                                result.error(
+                                    "ENCODE_ERROR",
+                                    e.message ?: "Error al codificar el audio a MP3.",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
     }
 
     override fun onDestroy() {
+        studioRecorder.release()
         executor.shutdown()
         super.onDestroy()
     }

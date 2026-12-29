@@ -32,11 +32,14 @@ class _TrackCache {
 class ProjectController extends ChangeNotifier {
   Project _project = const Project();
   String? _selectedTrackId;
+  String? _selectedClipId;
+  String? _selectedClipTrackId;
   int _playheadSample = 0;
   int _recordStartSample = 0;
   double _latencyCompMs = 0.0;
   double _pixelsPerSecond = 60.0;
   double _inputLevel = 0.0;
+  bool _monitorEnabled = false;
 
   bool _isPlaying = false;
   bool _isRecording = false;
@@ -53,33 +56,43 @@ class ProjectController extends ChangeNotifier {
   StreamSubscription<double>? _levelSub;
 
   final Map<String, _TrackCache> _caches = {};
-  final RecorderService _recorder = RecorderService();
-  final PlayerService _player = PlayerService();
+  final bool _audioEnabled;
+  RecorderService? _recorder;
+  PlayerService? _player;
   final AudioImporter _importer = AudioImporter();
   final AudioExporter _exporter = AudioExporter();
 
-  ProjectController() {
-    _posSub = _player.positionStream.listen((pos) {
-      if (_isPlaying) {
-        _playheadSample = (pos.inMicroseconds * kSampleRate / 1000000.0).round();
-        notifyListeners();
-      }
-    });
-    _stateSub = _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed && _isPlaying) {
-        _isPlaying = false;
-        _playheadSample = 0;
-        _player.pause();
-        _player.seek(Duration.zero);
-        notifyListeners();
-      }
-    });
-    _levelSub = _recorder.levelStream.listen((lvl) {
-      if (_isRecording) {
-        _inputLevel = lvl;
-        notifyListeners();
-      }
-    });
+  ProjectController({bool initializeAudio = true})
+      : _audioEnabled = initializeAudio {
+    if (initializeAudio) {
+      final player = PlayerService();
+      final recorder = RecorderService();
+      _player = player;
+      _recorder = recorder;
+
+      _posSub = player.positionStream.listen((pos) {
+        if (_isPlaying) {
+          _playheadSample =
+              (pos.inMicroseconds * kSampleRate / 1000000.0).round();
+          notifyListeners();
+        }
+      });
+      _stateSub = player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed && _isPlaying) {
+          _isPlaying = false;
+          _playheadSample = 0;
+          player.pause();
+          player.seek(Duration.zero);
+          notifyListeners();
+        }
+      });
+      _levelSub = recorder.levelStream.listen((lvl) {
+        if (_isRecording) {
+          _inputLevel = lvl;
+          notifyListeners();
+        }
+      });
+    }
     // Start with one vocal track ready to record
     addTrack(name: 'Voz 1');
   }
@@ -89,10 +102,13 @@ class ProjectController extends ChangeNotifier {
   List<Track> get tracks => _project.tracks;
   MasterFx get masterFx => _project.master;
   String? get selectedTrackId => _selectedTrackId;
+  String? get selectedClipId => _selectedClipId;
+  String? get selectedClipTrackId => _selectedClipTrackId;
   int get playheadSample => _playheadSample;
   double get latencyCompMs => _latencyCompMs;
   double get pixelsPerSecond => _pixelsPerSecond;
   double get inputLevel => _inputLevel;
+  bool get monitorEnabled => _monitorEnabled;
   bool get isPlaying => _isPlaying;
   bool get isRecording => _isRecording;
   bool get isRendering => _isRendering;
@@ -106,11 +122,42 @@ class ProjectController extends ChangeNotifier {
     return null;
   }
 
+  Clip? get selectedClip {
+    if (_selectedClipId == null || _selectedClipTrackId == null) return null;
+    for (final t in _project.tracks) {
+      if (t.id == _selectedClipTrackId) {
+        for (final c in t.clips) {
+          if (c.id == _selectedClipId) return c;
+        }
+      }
+    }
+    return null;
+  }
+
   String _genId(String prefix) => '${prefix}_${_nextId++}';
 
   void selectTrack(String id) {
     if (_selectedTrackId == id) return;
     _selectedTrackId = id;
+    notifyListeners();
+  }
+
+  void selectClip(String trackId, String clipId) {
+    if (_selectedTrackId == trackId &&
+        _selectedClipTrackId == trackId &&
+        _selectedClipId == clipId) {
+      return;
+    }
+    _selectedTrackId = trackId;
+    _selectedClipTrackId = trackId;
+    _selectedClipId = clipId;
+    notifyListeners();
+  }
+
+  void clearClipSelection() {
+    if (_selectedClipId == null && _selectedClipTrackId == null) return;
+    _selectedClipId = null;
+    _selectedClipTrackId = null;
     notifyListeners();
   }
 
@@ -120,8 +167,18 @@ class ProjectController extends ChangeNotifier {
   }
 
   void setZoom(double pps) {
-    _pixelsPerSecond = pps.clamp(20.0, 240.0);
+    final clamped = pps.clamp(15.0, 600.0);
+    if ((clamped - _pixelsPerSecond).abs() < 0.01) return;
+    _pixelsPerSecond = clamped;
     notifyListeners();
+  }
+
+  Future<void> toggleMonitor() async {
+    _monitorEnabled = !_monitorEnabled;
+    notifyListeners();
+    if (_isRecording) {
+      await _recorder?.setMonitorEnabled(_monitorEnabled);
+    }
   }
 
   Track addTrack({String? name, List<Clip>? clips}) {
@@ -146,6 +203,10 @@ class ProjectController extends ChangeNotifier {
     _project = _project.copyWith(tracks: next);
     if (_selectedTrackId == id) {
       _selectedTrackId = next.isNotEmpty ? next.first.id : null;
+    }
+    if (_selectedClipTrackId == id) {
+      _selectedClipTrackId = null;
+      _selectedClipId = null;
     }
     _markDirty();
   }
@@ -203,6 +264,69 @@ class ProjectController extends ChangeNotifier {
     );
   }
 
+  void renameClip(String trackId, String clipId, String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    _updateTrack(
+      trackId,
+      (t) => t.copyWith(
+        clips: t.clips
+            .map((c) => c.id == clipId ? c.copyWith(name: trimmed) : c)
+            .toList(),
+      ),
+      invalidateAutoPitch: false,
+      invalidateFx: false,
+    );
+  }
+
+  Clip? removeClip(String trackId, String clipId) {
+    Clip? removed;
+    for (final t in _project.tracks) {
+      if (t.id == trackId) {
+        for (final c in t.clips) {
+          if (c.id == clipId) {
+            removed = c;
+            break;
+          }
+        }
+        break;
+      }
+    }
+    if (removed == null) return null;
+
+    if (_selectedClipTrackId == trackId && _selectedClipId == clipId) {
+      _selectedClipTrackId = null;
+      _selectedClipId = null;
+    }
+
+    _updateTrack(
+      trackId,
+      (t) => t.copyWith(
+        clips: t.clips.where((c) => c.id != clipId).toList(),
+      ),
+      invalidateAutoPitch: true,
+      invalidateFx: true,
+    );
+
+    if (!hasAudio && _isPlaying) {
+      _isPlaying = false;
+      _player?.pause();
+      notifyListeners();
+    }
+    return removed;
+  }
+
+  void restoreClip(String trackId, Clip clip) {
+    final exists = _project.tracks.any((t) => t.id == trackId);
+    if (!exists) return;
+    _updateTrack(
+      trackId,
+      (t) => t.copyWith(clips: [...t.clips, clip]),
+      invalidateAutoPitch: true,
+      invalidateFx: true,
+    );
+  }
+
   void _updateTrack(
     String id,
     Track Function(Track) fn, {
@@ -218,13 +342,15 @@ class ProjectController extends ChangeNotifier {
     } else if (invalidateFx) {
       cache.processedBuffer = null;
     }
-    _markDirty();
+    _markDirty(scheduleRender: invalidateAutoPitch || invalidateFx);
   }
 
   void _markDirty({bool scheduleRender = true}) {
-    _isDirty = true;
+    if (scheduleRender) {
+      _isDirty = true;
+    }
     notifyListeners();
-    if (!scheduleRender) return;
+    if (!scheduleRender || !_audioEnabled) return;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 300), () {
       if (!_isRecording && hasAudio) {
@@ -287,7 +413,8 @@ class ProjectController extends ChangeNotifier {
   }
 
   Future<bool> _renderPreview() async {
-    if (!hasAudio) {
+    final player = _player;
+    if (player == null || !hasAudio) {
       _isDirty = false;
       return false;
     }
@@ -302,7 +429,7 @@ class ProjectController extends ChangeNotifier {
     final dir = await getTemporaryDirectory();
     final path = '${dir.path}/mix_${DateTime.now().microsecondsSinceEpoch}.wav';
     await File(path).writeAsBytes(wavBytes, flush: true);
-    await _player.loadFile(path);
+    await player.loadFile(path);
     return true;
   }
 
@@ -312,7 +439,7 @@ class ProjectController extends ChangeNotifier {
       microseconds: (_playheadSample * 1000000.0 / kSampleRate).round(),
     );
     if (_isPlaying) {
-      await _player.seek(dur);
+      await _player?.seek(dur);
     }
     notifyListeners();
   }
@@ -322,9 +449,10 @@ class ProjectController extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause() async {
-    if (_isRecording) return;
+    final player = _player;
+    if (_isRecording || player == null) return;
     if (_isPlaying) {
-      await _player.pause();
+      await player.pause();
       _isPlaying = false;
       notifyListeners();
       return;
@@ -341,7 +469,7 @@ class ProjectController extends ChangeNotifier {
     );
     _isPlaying = true;
     notifyListeners();
-    await _player.play(from: startDur);
+    await player.play(from: startDur);
   }
 
   Future<String?> toggleRecord() async {
@@ -353,7 +481,13 @@ class ProjectController extends ChangeNotifier {
   }
 
   Future<String?> _startRecording() async {
-    final granted = await _recorder.hasPermission();
+    final recorder = _recorder;
+    final player = _player;
+    if (recorder == null || player == null) {
+      return 'El audio no está disponible en este entorno.';
+    }
+
+    final granted = await recorder.hasPermission();
     if (!granted) {
       return 'Permiso de micrófono denegado.';
     }
@@ -362,28 +496,31 @@ class ProjectController extends ChangeNotifier {
       addTrack();
     }
 
+    clearClipSelection();
+
     if (_isPlaying) {
-      await _player.pause();
+      await player.pause();
       _isPlaying = false;
     }
 
     _recordStartSample = _playheadSample;
 
-    // Overdub: play existing mix while recording
+    // Render backing mix before starting simultaneous overdub playback + recording
+    if (hasAudio && _isDirty) {
+      await _renderPreview();
+    }
+
+    final startDur = Duration(
+      microseconds: (_recordStartSample * 1000000.0 / kSampleRate).round(),
+    );
     if (hasAudio) {
-      if (_isDirty) {
-        await _renderPreview();
-      }
-      final startDur = Duration(
-        microseconds: (_recordStartSample * 1000000.0 / kSampleRate).round(),
-      );
-      await _player.play(from: startDur);
+      await player.play(from: startDur);
     }
 
     try {
-      await _recorder.startRecording();
+      await recorder.startRecording(monitor: _monitorEnabled);
     } catch (e) {
-      await _player.pause();
+      await player.pause();
       return 'No se pudo iniciar la grabación: $e';
     }
 
@@ -409,11 +546,13 @@ class ProjectController extends ChangeNotifier {
     _isRecording = false;
     _inputLevel = 0.0;
 
-    if (_player.isPlaying) {
-      await _player.pause();
+    final player = _player;
+    final recorder = _recorder;
+    if (player != null && player.isPlaying) {
+      await player.pause();
     }
 
-    final samples = await _recorder.stopRecording();
+    final samples = await recorder?.stopRecording();
     if (samples == null || samples.isEmpty) {
       notifyListeners();
       return 'La grabación no capturó audio.';
@@ -462,22 +601,46 @@ class ProjectController extends ChangeNotifier {
     }
   }
 
-  Future<Uint8List?> _renderForExport() async {
+  Future<Uint8List?> _renderForExport({
+    ExportFormat format = ExportFormat.wav,
+    int mp3BitrateKbps = 192,
+  }) async {
     if (!hasAudio) return null;
     final result = await _renderMixInIsolate();
     if (result == null || result.frameCount == 0) return null;
-    return encodeWav(
+    final wavBytes = encodeWav(
       result.stereoInterleaved,
       channels: 2,
       sampleRate: result.sampleRate,
     );
+    if (format == ExportFormat.wav) {
+      return wavBytes;
+    }
+
+    _isRendering = true;
+    notifyListeners();
+    try {
+      return await _exporter.encodeWavToMp3(
+        wavBytes,
+        bitrateKbps: mp3BitrateKbps,
+      );
+    } finally {
+      _isRendering = false;
+      notifyListeners();
+    }
   }
 
-  Future<String?> exportSave() async {
+  Future<String?> exportSave({
+    ExportFormat format = ExportFormat.wav,
+    int mp3BitrateKbps = 192,
+  }) async {
     try {
-      final bytes = await _renderForExport();
+      final bytes = await _renderForExport(
+        format: format,
+        mp3BitrateKbps: mp3BitrateKbps,
+      );
       if (bytes == null) return 'No hay audio para exportar.';
-      final path = await _exporter.saveWavBytes(bytes);
+      final path = await _exporter.saveAudioBytes(bytes, format: format);
       if (path == null) return null; // cancelled
       return 'OK:$path';
     } catch (e) {
@@ -485,11 +648,17 @@ class ProjectController extends ChangeNotifier {
     }
   }
 
-  Future<String?> exportShare() async {
+  Future<String?> exportShare({
+    ExportFormat format = ExportFormat.wav,
+    int mp3BitrateKbps = 192,
+  }) async {
     try {
-      final bytes = await _renderForExport();
+      final bytes = await _renderForExport(
+        format: format,
+        mp3BitrateKbps: mp3BitrateKbps,
+      );
       if (bytes == null) return 'No hay audio para compartir.';
-      await _exporter.shareWavBytes(bytes);
+      await _exporter.shareAudioBytes(bytes, format: format);
       return null;
     } catch (e) {
       return 'Error al compartir: $e';
@@ -503,8 +672,8 @@ class ProjectController extends ChangeNotifier {
     _posSub?.cancel();
     _stateSub?.cancel();
     _levelSub?.cancel();
-    _recorder.dispose();
-    _player.dispose();
+    _recorder?.dispose();
+    _player?.dispose();
     super.dispose();
   }
 }
