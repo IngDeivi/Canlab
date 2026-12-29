@@ -23,6 +23,11 @@ const List<int> kMajorIntervals = [0, 2, 4, 5, 7, 9, 11];
 const List<int> kMinorIntervals = [0, 2, 3, 5, 7, 8, 10];
 const List<int> kChromaticIntervals = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
+double _asDouble(Object? v, double fallback) =>
+    v is num ? v.toDouble() : fallback;
+int _asInt(Object? v, int fallback) => v is num ? v.toInt() : fallback;
+bool _asBool(Object? v, bool fallback) => v is bool ? v : fallback;
+
 class AutoPitchSettings {
   final bool on;
   final int key; // 0 = C (Do) .. 11 = B (Si)
@@ -37,6 +42,29 @@ class AutoPitchSettings {
     this.strength = 0.85,
     this.speedMs = 20.0,
   });
+
+  Map<String, dynamic> toJson() => {
+        'on': on,
+        'key': key,
+        'scale': scale.name,
+        'strength': strength,
+        'speedMs': speedMs,
+      };
+
+  factory AutoPitchSettings.fromJson(Map<String, dynamic> json) {
+    final scaleName = json['scale'] as String?;
+    final scale = ScaleType.values.firstWhere(
+      (s) => s.name == scaleName,
+      orElse: () => ScaleType.major,
+    );
+    return AutoPitchSettings(
+      on: _asBool(json['on'], false),
+      key: _asInt(json['key'], 0),
+      scale: scale,
+      strength: _asDouble(json['strength'], 0.85),
+      speedMs: _asDouble(json['speedMs'], 20.0),
+    );
+  }
 
   AutoPitchSettings copyWith({
     bool? on,
@@ -132,6 +160,56 @@ class TrackFx {
       hpfOn || eqOn || compOn || distOn || delayOn || reverbOn;
 
   bool get hasTail => (delayOn && delayMix > 0) || (reverbOn && reverbMix > 0);
+
+  Map<String, dynamic> toJson() => {
+        'hpfOn': hpfOn,
+        'hpfFreq': hpfFreq,
+        'eqOn': eqOn,
+        'lowGainDb': lowGainDb,
+        'midGainDb': midGainDb,
+        'highGainDb': highGainDb,
+        'compOn': compOn,
+        'compThresholdDb': compThresholdDb,
+        'compRatio': compRatio,
+        'compAttackMs': compAttackMs,
+        'compReleaseMs': compReleaseMs,
+        'compMakeupDb': compMakeupDb,
+        'distOn': distOn,
+        'distDrive': distDrive,
+        'delayOn': delayOn,
+        'delayTimeMs': delayTimeMs,
+        'delayFeedback': delayFeedback,
+        'delayMix': delayMix,
+        'reverbOn': reverbOn,
+        'reverbRoomSize': reverbRoomSize,
+        'reverbDamping': reverbDamping,
+        'reverbMix': reverbMix,
+      };
+
+  factory TrackFx.fromJson(Map<String, dynamic> json) => TrackFx(
+        hpfOn: _asBool(json['hpfOn'], false),
+        hpfFreq: _asDouble(json['hpfFreq'], 80.0),
+        eqOn: _asBool(json['eqOn'], false),
+        lowGainDb: _asDouble(json['lowGainDb'], 0.0),
+        midGainDb: _asDouble(json['midGainDb'], 0.0),
+        highGainDb: _asDouble(json['highGainDb'], 0.0),
+        compOn: _asBool(json['compOn'], false),
+        compThresholdDb: _asDouble(json['compThresholdDb'], -18.0),
+        compRatio: _asDouble(json['compRatio'], 3.0),
+        compAttackMs: _asDouble(json['compAttackMs'], 10.0),
+        compReleaseMs: _asDouble(json['compReleaseMs'], 120.0),
+        compMakeupDb: _asDouble(json['compMakeupDb'], 0.0),
+        distOn: _asBool(json['distOn'], false),
+        distDrive: _asDouble(json['distDrive'], 2.0),
+        delayOn: _asBool(json['delayOn'], false),
+        delayTimeMs: _asDouble(json['delayTimeMs'], 280.0),
+        delayFeedback: _asDouble(json['delayFeedback'], 0.35),
+        delayMix: _asDouble(json['delayMix'], 0.25),
+        reverbOn: _asBool(json['reverbOn'], false),
+        reverbRoomSize: _asDouble(json['reverbRoomSize'], 0.55),
+        reverbDamping: _asDouble(json['reverbDamping'], 0.45),
+        reverbMix: _asDouble(json['reverbMix'], 0.22),
+      );
 
   TrackFx copyWith({
     bool? hpfOn,
@@ -275,6 +353,32 @@ class MasterFx {
         compMakeupDb: compMakeupDb,
       );
 
+  Map<String, dynamic> toJson() => {
+        'eqOn': eqOn,
+        'lowGainDb': lowGainDb,
+        'midGainDb': midGainDb,
+        'highGainDb': highGainDb,
+        'compOn': compOn,
+        'compThresholdDb': compThresholdDb,
+        'compRatio': compRatio,
+        'compAttackMs': compAttackMs,
+        'compReleaseMs': compReleaseMs,
+        'compMakeupDb': compMakeupDb,
+      };
+
+  factory MasterFx.fromJson(Map<String, dynamic> json) => MasterFx(
+        eqOn: _asBool(json['eqOn'], false),
+        lowGainDb: _asDouble(json['lowGainDb'], 0.0),
+        midGainDb: _asDouble(json['midGainDb'], 0.0),
+        highGainDb: _asDouble(json['highGainDb'], 0.0),
+        compOn: _asBool(json['compOn'], true),
+        compThresholdDb: _asDouble(json['compThresholdDb'], -10.0),
+        compRatio: _asDouble(json['compRatio'], 2.5),
+        compAttackMs: _asDouble(json['compAttackMs'], 15.0),
+        compReleaseMs: _asDouble(json['compReleaseMs'], 150.0),
+        compMakeupDb: _asDouble(json['compMakeupDb'], 0.0),
+      );
+
   MasterFx copyWith({
     bool? eqOn,
     double? lowGainDb,
@@ -319,6 +423,13 @@ class Clip {
 
   int get length => samples.length;
   int get endSample => startSample + samples.length;
+
+  Map<String, dynamic> toMetadataJson({required String audioFile}) => {
+        'id': id,
+        'name': name,
+        'startSample': startSample,
+        'audioFile': audioFile,
+      };
 
   Clip copyWith({
     String? name,
@@ -383,6 +494,43 @@ class Track {
     this.colorValue = 0xFF00C4B4,
   });
 
+  Map<String, dynamic> toMetadataJson() => {
+        'id': id,
+        'name': name,
+        'volume': volume,
+        'pan': pan,
+        'mute': mute,
+        'solo': solo,
+        'colorValue': colorValue,
+        'fx': fx.toJson(),
+        'autoPitch': autoPitch.toJson(),
+        'clips': clips
+            .map((c) => c.toMetadataJson(audioFile: 'clips/${c.id}.wav'))
+            .toList(),
+      };
+
+  factory Track.fromMetadataJson(
+    Map<String, dynamic> json,
+    List<Clip> clips,
+  ) {
+    final fxRaw = json['fx'];
+    final apRaw = json['autoPitch'];
+    return Track(
+      id: (json['id'] as String?) ?? '',
+      name: (json['name'] as String?) ?? 'Pista',
+      clips: clips,
+      volume: _asDouble(json['volume'], 1.0),
+      pan: _asDouble(json['pan'], 0.0),
+      mute: _asBool(json['mute'], false),
+      solo: _asBool(json['solo'], false),
+      colorValue: _asInt(json['colorValue'], 0xFF00C4B4),
+      fx: fxRaw is Map<String, dynamic> ? TrackFx.fromJson(fxRaw) : const TrackFx(),
+      autoPitch: apRaw is Map<String, dynamic>
+          ? AutoPitchSettings.fromJson(apRaw)
+          : const AutoPitchSettings(),
+    );
+  }
+
   Track copyWith({
     String? name,
     List<Clip>? clips,
@@ -410,14 +558,24 @@ class Track {
 }
 
 class Project {
+  final String id;
+  final String name;
   final List<Track> tracks;
   final MasterFx master;
   final int sampleRate;
+  final DateTime? updatedAt;
+  final String? ownerId; // Ready for Firebase Auth / Phase 4 collaboration
+  final List<String> memberIds; // Ready for Phase 4 collaboration
 
   const Project({
+    this.id = '',
+    this.name = 'Proyecto sin título',
     this.tracks = const [],
     this.master = const MasterFx(),
     this.sampleRate = kSampleRate,
+    this.updatedAt,
+    this.ownerId,
+    this.memberIds = const [],
   });
 
   int get totalSamples {
@@ -430,14 +588,39 @@ class Project {
     return maxEnd;
   }
 
+  double get durationSec => sampleRate > 0 ? totalSamples / sampleRate : 0.0;
+
+  Map<String, dynamic> toMetadataJson() => {
+        'schemaVersion': 1,
+        'id': id,
+        'name': name,
+        'sampleRate': sampleRate,
+        'updatedAt': (updatedAt ?? DateTime.now()).toUtc().toIso8601String(),
+        'durationSec': durationSec,
+        'ownerId': ownerId,
+        'memberIds': memberIds,
+        'master': master.toJson(),
+        'tracks': tracks.map((t) => t.toMetadataJson()).toList(),
+      };
+
   Project copyWith({
+    String? id,
+    String? name,
     List<Track>? tracks,
     MasterFx? master,
+    DateTime? updatedAt,
+    String? ownerId,
+    List<String>? memberIds,
   }) {
     return Project(
+      id: id ?? this.id,
+      name: name ?? this.name,
       tracks: tracks ?? this.tracks,
       master: master ?? this.master,
       sampleRate: sampleRate,
+      updatedAt: updatedAt ?? this.updatedAt,
+      ownerId: ownerId ?? this.ownerId,
+      memberIds: memberIds ?? this.memberIds,
     );
   }
 }

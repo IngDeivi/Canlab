@@ -9,6 +9,7 @@ import '../state/auth_controller.dart';
 import '../state/project_controller.dart';
 import 'autopitch_sheet.dart';
 import 'fx_sheet.dart';
+import 'projects_screen.dart';
 import 'track_lane.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -236,6 +237,130 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _showRenameProjectDialog(ProjectController ctrl) async {
+    final textCtrl = TextEditingController(text: ctrl.projectName);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nombre del proyecto'),
+        content: TextField(
+          controller: textCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              ctrl.setProjectName(textCtrl.text);
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showSaveProjectDialog(
+    ProjectController ctrl,
+    AuthController auth, {
+    bool saveAsNew = false,
+  }) async {
+    final textCtrl = TextEditingController(
+      text: saveAsNew ? '${ctrl.projectName} (copia)' : ctrl.projectName,
+    );
+    final chosenName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(saveAsNew ? 'Guardar copia como…' : 'Guardar proyecto'),
+        content: TextField(
+          controller: textCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre del proyecto'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(textCtrl.text.trim()),
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    if (chosenName == null || !mounted) return;
+    final err = await ctrl.saveCurrentProject(
+      name: chosenName.isEmpty ? ctrl.projectName : chosenName,
+      ownerId: auth.user?.uid,
+      saveAsNew: saveAsNew,
+    );
+    if (!mounted) return;
+    if (err != null) {
+      _showSnack(err, isError: true);
+    } else {
+      _showSnack('Proyecto "${ctrl.projectName}" guardado localmente.');
+    }
+  }
+
+  Future<void> _handleSaveProject(
+    ProjectController ctrl,
+    AuthController auth,
+  ) async {
+    if (!ctrl.isSavedProject) {
+      await _showSaveProjectDialog(ctrl, auth);
+      return;
+    }
+    final err = await ctrl.saveCurrentProject(ownerId: auth.user?.uid);
+    if (!mounted) return;
+    if (err != null) {
+      _showSnack(err, isError: true);
+    } else {
+      _showSnack('Proyecto guardado.');
+    }
+  }
+
+  Future<void> _openProjectsScreen() async {
+    final msg = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(builder: (_) => const ProjectsScreen()),
+    );
+    if (msg != null && mounted) {
+      _showSnack(msg);
+    }
+  }
+
+  Future<void> _confirmNewProject(ProjectController ctrl) async {
+    if (ctrl.hasUnsavedChanges) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cambios sin guardar'),
+          content: const Text(
+            'Tienes cambios sin guardar. ¿Crear un proyecto nuevo y descartarlos?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Crear nuevo'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+    }
+    await ctrl.createNewProject();
+    if (mounted) _showSnack('Nuevo proyecto listo.');
   }
 
   void _showSettingsDialog(ProjectController ctrl) {
@@ -626,34 +751,61 @@ class _HomeScreenState extends State<HomeScreen> {
     final timelineWidth = totalSec * ctrl.pixelsPerSecond;
     final playheadX = (ctrl.playheadSample / kSampleRate) * ctrl.pixelsPerSecond;
 
+    final bool busy = ctrl.isRendering || ctrl.isSaving || ctrl.isLoadingProject;
+
     return Scaffold(
       appBar: AppBar(
-        title: Row(
-          children: [
-            const Text('Canlab'),
-            if (ctrl.isRendering) ...[
-              const SizedBox(width: 10),
-              const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
+        titleSpacing: 12,
+        title: GestureDetector(
+          onTap: () => _showRenameProjectDialog(ctrl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Canlab',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  if (busy) ...[
+                    const SizedBox(width: 8),
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ],
+                ],
               ),
-              const SizedBox(width: 6),
-              const Text(
-                'Procesando…',
-                style: TextStyle(fontSize: 12, color: Colors.white60),
+              Text(
+                '${ctrl.projectName}${ctrl.hasUnsavedChanges ? ' •' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5, color: Colors.white60),
               ),
             ],
-          ],
+          ),
         ),
         actions: [
           IconButton(
-            tooltip: 'Master FX',
-            icon: const Icon(Icons.graphic_eq),
-            onPressed: () => _openMasterFx(ctrl),
+            tooltip: 'Guardar proyecto',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.save_outlined),
+            onPressed: ctrl.isRecording || ctrl.isSaving
+                ? null
+                : () => _handleSaveProject(ctrl, auth),
+          ),
+          IconButton(
+            tooltip: 'Mis proyectos',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.folder_outlined),
+            onPressed: ctrl.isRecording ? null : _openProjectsScreen,
           ),
           IconButton(
             tooltip: 'Importar audio',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.file_upload_outlined),
             onPressed: ctrl.isRecording
                 ? null
@@ -664,16 +816,73 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           IconButton(
             tooltip: 'Exportar audio',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.file_download_outlined),
             onPressed: ctrl.isRecording ? null : () => _showExportSheet(ctrl),
           ),
-          IconButton(
-            tooltip: 'Ajustes',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => _showSettingsDialog(ctrl),
+          PopupMenuButton<String>(
+            tooltip: 'Más opciones',
+            padding: EdgeInsets.zero,
+            onSelected: (value) {
+              switch (value) {
+                case 'master_fx':
+                  _openMasterFx(ctrl);
+                  break;
+                case 'save_as':
+                  if (!ctrl.isRecording) {
+                    _showSaveProjectDialog(ctrl, auth, saveAsNew: true);
+                  }
+                  break;
+                case 'new_project':
+                  if (!ctrl.isRecording) _confirmNewProject(ctrl);
+                  break;
+                case 'settings':
+                  _showSettingsDialog(ctrl);
+                  break;
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'master_fx',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.graphic_eq),
+                  title: Text('Master FX'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'save_as',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.save_as_outlined),
+                  title: Text('Guardar copia como…'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'new_project',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.note_add_outlined),
+                  title: Text('Nuevo proyecto'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'settings',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.settings_outlined),
+                  title: Text('Ajustes'),
+                ),
+              ),
+            ],
           ),
           IconButton(
             tooltip: user != null ? 'Cuenta (${user.displayLabel})' : 'Cuenta',
+            visualDensity: VisualDensity.compact,
             onPressed: () => _showAccountSheet(auth),
             icon: user != null
                 ? CircleAvatar(

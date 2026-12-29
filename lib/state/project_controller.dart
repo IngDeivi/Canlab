@@ -13,6 +13,7 @@ import '../audio/player_service.dart';
 import '../audio/recorder_service.dart';
 import '../audio/wav.dart';
 import '../models/project.dart';
+import '../storage/project_storage.dart';
 
 const List<int> _kTrackColors = [
   0xFF00C4B4,
@@ -44,6 +45,9 @@ class ProjectController extends ChangeNotifier {
   bool _isPlaying = false;
   bool _isRecording = false;
   bool _isRendering = false;
+  bool _isSaving = false;
+  bool _isLoadingProject = false;
+  bool _hasUnsavedChanges = false;
   bool _isDirty = true;
   int _renderGeneration = 0;
   int _nextId = 1;
@@ -61,9 +65,13 @@ class ProjectController extends ChangeNotifier {
   PlayerService? _player;
   final AudioImporter _importer = AudioImporter();
   final AudioExporter _exporter = AudioExporter();
+  final LocalProjectStorage _storage;
 
-  ProjectController({bool initializeAudio = true})
-      : _audioEnabled = initializeAudio {
+  ProjectController({
+    bool initializeAudio = true,
+    LocalProjectStorage? storage,
+  })  : _audioEnabled = initializeAudio,
+        _storage = storage ?? LocalProjectStorage() {
     if (initializeAudio) {
       final player = PlayerService();
       final recorder = RecorderService();
@@ -93,12 +101,18 @@ class ProjectController extends ChangeNotifier {
         }
       });
     }
-    // Start with one vocal track ready to record
-    addTrack(name: 'Voz 1');
+    // Start with one vocal track ready to record (not marked unsaved yet)
+    addTrack(name: 'Voz 1', markUnsaved: false);
   }
 
   // Getters
   Project get project => _project;
+  String get projectId => _project.id;
+  String get projectName => _project.name;
+  bool get isSavedProject => _project.id.isNotEmpty;
+  bool get hasUnsavedChanges => _hasUnsavedChanges;
+  bool get isSaving => _isSaving;
+  bool get isLoadingProject => _isLoadingProject;
   List<Track> get tracks => _project.tracks;
   MasterFx get masterFx => _project.master;
   String? get selectedTrackId => _selectedTrackId;
@@ -181,7 +195,145 @@ class ProjectController extends ChangeNotifier {
     }
   }
 
-  Track addTrack({String? name, List<Clip>? clips}) {
+  void setProjectName(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed == _project.name) return;
+    _project = _project.copyWith(name: trimmed);
+    _hasUnsavedChanges = true;
+    notifyListeners();
+  }
+
+  Future<String?> saveCurrentProject({
+    String? name,
+    String? ownerId,
+    bool saveAsNew = false,
+  }) async {
+    if (_isSaving) return null;
+    _isSaving = true;
+    notifyListeners();
+    try {
+      final now = DateTime.now();
+      final nextId = (saveAsNew || _project.id.isEmpty)
+          ? 'proj_${now.millisecondsSinceEpoch}'
+          : _project.id;
+      final trimmedName = name?.trim();
+      final nextName =
+          (trimmedName != null && trimmedName.isNotEmpty)
+              ? trimmedName
+              : _project.name;
+
+      final toSave = _project.copyWith(
+        id: nextId,
+        name: nextName,
+        updatedAt: now,
+        ownerId: _project.ownerId ?? ownerId,
+      );
+      await _storage.saveProject(toSave);
+      _project = toSave;
+      _hasUnsavedChanges = false;
+      return null;
+    } catch (e) {
+      return 'Error al guardar el proyecto: $e';
+    } finally {
+      _isSaving = false;
+      notifyListeners();
+    }
+  }
+
+  Future<List<SavedProjectSummary>> listSavedProjects() {
+    return _storage.listProjects();
+  }
+
+  Future<String?> openSavedProject(String projectId) async {
+    if (_isLoadingProject || _isRecording) return null;
+    if (_isPlaying) {
+      await _player?.pause();
+      _isPlaying = false;
+    }
+    _debounceTimer?.cancel();
+    _isLoadingProject = true;
+    notifyListeners();
+    try {
+      final loaded = await _storage.loadProject(projectId);
+      _caches.clear();
+      _project = loaded;
+      _playheadSample = 0;
+      _selectedClipId = null;
+      _selectedClipTrackId = null;
+      _selectedTrackId =
+          loaded.tracks.isNotEmpty ? loaded.tracks.first.id : null;
+      _bumpNextId(loaded);
+      _isDirty = true;
+      _hasUnsavedChanges = false;
+      notifyListeners();
+      if (_audioEnabled && hasAudio) {
+        unawaited(_renderPreview());
+      }
+      return null;
+    } catch (e) {
+      return 'Error al abrir el proyecto: $e';
+    } finally {
+      _isLoadingProject = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> deleteSavedProject(String projectId) async {
+    try {
+      await _storage.deleteProject(projectId);
+      if (_project.id == projectId) {
+        _project = _project.copyWith(id: '');
+        _hasUnsavedChanges = true;
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      return 'Error al eliminar el proyecto: $e';
+    }
+  }
+
+  Future<void> createNewProject({String name = 'Proyecto sin título'}) async {
+    if (_isRecording) return;
+    if (_isPlaying) {
+      await _player?.pause();
+      _isPlaying = false;
+    }
+    _debounceTimer?.cancel();
+    _caches.clear();
+    _project = Project(name: name);
+    _playheadSample = 0;
+    _selectedTrackId = null;
+    _selectedClipId = null;
+    _selectedClipTrackId = null;
+    _isDirty = true;
+    addTrack(name: 'Voz 1', markUnsaved: false);
+    _hasUnsavedChanges = false;
+    notifyListeners();
+  }
+
+  void _bumpNextId(Project project) {
+    int maxNum = _nextId;
+    final regex = RegExp(r'_(\d+)$');
+    void check(String id) {
+      final m = regex.firstMatch(id);
+      if (m != null) {
+        final n = int.tryParse(m.group(1)!);
+        if (n != null && n + 1 > maxNum) {
+          maxNum = n + 1;
+        }
+      }
+    }
+
+    for (final t in project.tracks) {
+      check(t.id);
+      for (final c in t.clips) {
+        check(c.id);
+      }
+    }
+    _nextId = maxNum;
+  }
+
+  Track addTrack({String? name, List<Clip>? clips, bool markUnsaved = true}) {
     final idx = _project.tracks.length;
     final id = _genId('trk');
     final track = Track(
@@ -193,7 +345,10 @@ class ProjectController extends ChangeNotifier {
     _project = _project.copyWith(tracks: [..._project.tracks, track]);
     _selectedTrackId = id;
     _caches[id] = _TrackCache();
-    _markDirty(scheduleRender: clips != null && clips.isNotEmpty);
+    _markDirty(
+      scheduleRender: clips != null && clips.isNotEmpty,
+      markUnsaved: markUnsaved,
+    );
     return track;
   }
 
@@ -345,9 +500,12 @@ class ProjectController extends ChangeNotifier {
     _markDirty(scheduleRender: invalidateAutoPitch || invalidateFx);
   }
 
-  void _markDirty({bool scheduleRender = true}) {
+  void _markDirty({bool scheduleRender = true, bool markUnsaved = true}) {
     if (scheduleRender) {
       _isDirty = true;
+    }
+    if (markUnsaved) {
+      _hasUnsavedChanges = true;
     }
     notifyListeners();
     if (!scheduleRender || !_audioEnabled) return;
