@@ -24,31 +24,32 @@ class LoginScreen extends StatelessWidget {
                 children: [
                   Center(
                     child: Container(
-                      width: 88,
-                      height: 88,
+                      width: 108,
+                      height: 108,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            theme.colorScheme.primary,
-                            theme.colorScheme.secondary,
-                          ],
+                        borderRadius: BorderRadius.circular(26),
+                        border: Border.all(
+                          color: theme.colorScheme.secondary
+                              .withValues(alpha: 0.45),
+                          width: 1.5,
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: theme.colorScheme.primary
-                                .withValues(alpha: 0.30),
-                            blurRadius: 24,
+                            color: theme.colorScheme.secondary
+                                .withValues(alpha: 0.35),
+                            blurRadius: 28,
                             offset: const Offset(0, 8),
                           ),
                         ],
                       ),
-                      child: const Icon(
-                        Icons.mic_rounded,
-                        size: 46,
-                        color: Colors.white,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(25),
+                        child: Image.asset(
+                          'assets/icon/app_icon.png',
+                          width: 108,
+                          height: 108,
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                   ),

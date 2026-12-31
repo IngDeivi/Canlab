@@ -219,14 +219,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 final p = _projects[i];
                                 final isCurrent = p.id == ctrl.projectId;
                                 return Card(
-                                  color: const Color(0xFF1B2028),
+                                  color: const Color(0xFF111217),
                                   margin: EdgeInsets.zero,
                                   child: ListTile(
                                     onTap: () => _openProject(p),
                                     leading: CircleAvatar(
                                       backgroundColor: isCurrent
                                           ? theme.colorScheme.primary
-                                          : const Color(0xFF28303D),
+                                          : const Color(0xFF1E212B),
                                       child: Icon(
                                         Icons.multitrack_audio,
                                         color: isCurrent

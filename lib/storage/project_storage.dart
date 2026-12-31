@@ -225,6 +225,7 @@ class LocalProjectStorage {
           ? MasterFx.fromJson(masterRaw)
           : const MasterFx(),
       masterFxHistory: masterFxHistory,
+      lyrics: (map['lyrics'] as String?) ?? '',
       sampleRate: sampleRate,
       bpm: ((map['bpm'] as num?)?.toInt() ?? 120).clamp(40, 240),
       updatedAt: updatedRaw != null ? DateTime.tryParse(updatedRaw)?.toLocal() : null,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,6 +14,7 @@ import '../audio/mixer.dart';
 import '../audio/player_service.dart';
 import '../audio/recorder_service.dart';
 import '../audio/wav.dart';
+import '../models/lyrics.dart';
 import '../models/presets.dart';
 import '../models/project.dart';
 import '../storage/custom_presets_storage.dart';
@@ -136,6 +138,8 @@ class ProjectController extends ChangeNotifier {
   MasterFx get masterFx => _project.master;
   List<FxHistoryEntry> get masterFxHistory => _project.masterFxHistory;
   List<FxPreset> get customFxPresets => List.unmodifiable(_customFxPresets);
+  String get lyrics => _project.lyrics;
+  bool get hasLyrics => _project.lyrics.trim().isNotEmpty;
   String? get selectedTrackId => _selectedTrackId;
   String? get selectedClipId => _selectedClipId;
   String? get selectedClipTrackId => _selectedClipTrackId;
@@ -264,6 +268,40 @@ class ProjectController extends ChangeNotifier {
     _project = _project.copyWith(name: trimmed);
     _hasUnsavedChanges = true;
     notifyListeners();
+  }
+
+  void setLyrics(String text) {
+    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    if (normalized == _project.lyrics) return;
+    _project = _project.copyWith(lyrics: normalized);
+    _hasUnsavedChanges = true;
+    notifyListeners();
+  }
+
+  void clearLyrics() => setLyrics('');
+
+  Future<Uint8List?> _pickLyricsFileBytes() async {
+    final file = await FilePicker.pickFile(type: FileType.any);
+    if (file == null) return null;
+    return file.readAsBytes();
+  }
+
+  Future<String?> importLyrics({
+    Future<Uint8List?> Function()? pickBytes,
+  }) async {
+    try {
+      final bytes = pickBytes != null
+          ? await pickBytes()
+          : await _pickLyricsFileBytes();
+      if (bytes == null) return null;
+      final decoded = decodeLyricsBytes(bytes);
+      setLyrics(decoded);
+      return null;
+    } on FormatException catch (e) {
+      return e.message;
+    } catch (e) {
+      return 'Error al importar la letra: $e';
+    }
   }
 
   Future<String?> saveCurrentProject({

@@ -53,7 +53,7 @@ class TrackHeader extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 4),
         padding: const EdgeInsets.fromLTRB(6, 6, 4, 4),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFF232833) : const Color(0xFF1D222B),
+          color: selected ? const Color(0xFF14161D) : const Color(0xFF0E0F13),
           border: Border(
             left: BorderSide(
               color: selected ? trackColor : Colors.transparent,
@@ -266,7 +266,7 @@ class TrackTimelineLane extends StatelessWidget {
       height: TrackLane.laneHeight,
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
-        color: selected ? const Color(0xFF232833) : const Color(0xFF191D24),
+        color: selected ? const Color(0xFF14161D) : const Color(0xFF0B0C0F),
         border: const Border(
           bottom: BorderSide(color: Colors.white10),
         ),
@@ -343,7 +343,7 @@ class _SmallToggle extends StatelessWidget {
         height: 22,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? activeColor : const Color(0xFF2B313D),
+          color: active ? activeColor : const Color(0xFF1A1D24),
           borderRadius: BorderRadius.circular(4),
           border: Border.all(
             color: active ? activeColor : Colors.white12,

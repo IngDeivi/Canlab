@@ -627,6 +627,7 @@ class Project {
   final List<Track> tracks;
   final MasterFx master;
   final List<FxHistoryEntry> masterFxHistory;
+  final String lyrics;
   final int sampleRate;
   final int bpm;
   final DateTime? updatedAt;
@@ -639,6 +640,7 @@ class Project {
     this.tracks = const [],
     this.master = const MasterFx(),
     this.masterFxHistory = const [],
+    this.lyrics = '',
     this.sampleRate = kSampleRate,
     this.bpm = 120,
     this.updatedAt,
@@ -670,6 +672,7 @@ class Project {
         'memberIds': memberIds,
         'master': master.toJson(),
         'masterFxHistory': masterFxHistory.map((e) => e.toJson()).toList(),
+        'lyrics': lyrics,
         'tracks': tracks.map((t) => t.toMetadataJson()).toList(),
       };
 
@@ -679,6 +682,7 @@ class Project {
     List<Track>? tracks,
     MasterFx? master,
     List<FxHistoryEntry>? masterFxHistory,
+    String? lyrics,
     int? bpm,
     DateTime? updatedAt,
     String? ownerId,
@@ -690,6 +694,7 @@ class Project {
       tracks: tracks ?? this.tracks,
       master: master ?? this.master,
       masterFxHistory: masterFxHistory ?? this.masterFxHistory,
+      lyrics: lyrics ?? this.lyrics,
       sampleRate: sampleRate,
       bpm: bpm ?? this.bpm,
       updatedAt: updatedAt ?? this.updatedAt,

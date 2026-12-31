@@ -759,7 +759,7 @@ class _FxSheetState extends State<FxSheet> {
               final isCurrent = entry.fx == _fx;
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
-                color: const Color(0xFF1F232A),
+                color: const Color(0xFF111217),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
                   child: Row(
@@ -939,7 +939,7 @@ class _TabButton extends StatelessWidget {
     return Material(
       color: selected
           ? primary.withValues(alpha: 0.18)
-          : const Color(0xFF1F232A),
+          : const Color(0xFF111217),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
@@ -998,7 +998,7 @@ class _FxCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
-      color: const Color(0xFF1F232A),
+      color: const Color(0xFF111217),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 6, 10, 10),
         child: Column(

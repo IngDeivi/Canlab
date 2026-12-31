@@ -56,13 +56,24 @@ class PocketStudioApp extends StatelessWidget {
           ).copyWith(
             primary: const Color(0xFF00C4B4),
             secondary: const Color(0xFF7C4DFF),
-            surface: const Color(0xFF15181E),
+            surface: const Color(0xFF0A0A0D),
+            surfaceContainerLowest: const Color(0xFF050507),
+            surfaceContainerLow: const Color(0xFF09090C),
+            surfaceContainer: const Color(0xFF0D0E12),
+            surfaceContainerHigh: const Color(0xFF111217),
+            surfaceContainerHighest: const Color(0xFF171920),
           ),
-          scaffoldBackgroundColor: const Color(0xFF101318),
+          scaffoldBackgroundColor: const Color(0xFF050507),
           appBarTheme: const AppBarTheme(
-            backgroundColor: Color(0xFF15181E),
+            backgroundColor: Color(0xFF0A0A0D),
             elevation: 0,
             scrolledUnderElevation: 0,
+          ),
+          bottomSheetTheme: const BottomSheetThemeData(
+            backgroundColor: Color(0xFF0A0A0D),
+          ),
+          dialogTheme: const DialogThemeData(
+            backgroundColor: Color(0xFF0E0F14),
           ),
         ),
         home: const AuthGate(),

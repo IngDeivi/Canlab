@@ -9,6 +9,7 @@ import '../state/auth_controller.dart';
 import '../state/project_controller.dart';
 import 'autopitch_sheet.dart';
 import 'fx_sheet.dart';
+import 'lyrics_panel.dart';
 import 'projects_screen.dart';
 import 'track_lane.dart';
 
@@ -28,6 +29,8 @@ class _HomeScreenState extends State<HomeScreen> {
   double _pinchStartPps = 60.0;
   double _pinchFocalTimeSec = 0.0;
   int _lastAutoScrollSample = -1;
+  bool _showLyricsPanel = false;
+  bool _lyricsExpanded = false;
 
   @override
   void dispose() {
@@ -793,7 +796,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       CircleAvatar(
                         radius: 24,
-                        backgroundColor: Color(0xFF2B313D),
+                        backgroundColor: Color(0xFF1A1D24),
                         child: Icon(
                           Icons.person_outline,
                           color: Colors.white70,
@@ -1035,6 +1038,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   case 'master_fx':
                     _openMasterFx(ctrl);
                     break;
+                  case 'lyrics':
+                    setState(() => _showLyricsPanel = true);
+                    break;
                   case 'save_as':
                     if (!ctrl.isRecording) {
                       _showSaveProjectDialog(ctrl, auth, saveAsNew: true);
@@ -1056,6 +1062,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.graphic_eq),
                     title: Text('Master FX'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'lyrics',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.lyrics_outlined),
+                    title: Text('Letra de la canción'),
                   ),
                 ),
                 PopupMenuItem(
@@ -1120,6 +1135,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // Main split timeline: pinned left headers + horizontally scrollable right lanes.
           // Pinch-to-zoom is attached strictly to the track timeline lanes only.
           Expanded(
+            flex: _showLyricsPanel ? (_lyricsExpanded ? 2 : 5) : 1,
             child: Stack(
               children: [
                 ctrl.tracks.isEmpty
@@ -1179,7 +1195,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                             horizontal: 6),
                                         alignment: Alignment.centerLeft,
                                         decoration: const BoxDecoration(
-                                          color: Color(0xFF15181E),
+                                          color: Color(0xFF09090C),
                                           border: Border(
                                             right: BorderSide(
                                                 color: Colors.white12),
@@ -1322,7 +1338,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               width: timelineWidth,
                                               height: 26,
                                               decoration: const BoxDecoration(
-                                                color: Color(0xFF15181E),
+                                                color: Color(0xFF09090C),
                                                 border: Border(
                                                   bottom: BorderSide(
                                                     color: Colors.white12,
@@ -1451,7 +1467,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             vertical: 22,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF1A1F28),
+                            color: const Color(0xFF111217),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
                               color: Theme.of(context).colorScheme.primary,
@@ -1487,6 +1503,31 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+          // Docked lyrics panel (visible while playing or recording)
+          if (_showLyricsPanel)
+            Expanded(
+              flex: _lyricsExpanded ? 5 : 4,
+              child: LyricsPanel(
+                lyrics: ctrl.lyrics,
+                currentTimeSec: ctrl.playheadSample / kSampleRate,
+                expanded: _lyricsExpanded,
+                onChanged: ctrl.setLyrics,
+                onImport: () async {
+                  final err = await ctrl.importLyrics();
+                  if (!mounted) return;
+                  if (err != null) {
+                    _showSnack(err, isError: true);
+                  } else if (ctrl.hasLyrics) {
+                    _showSnack('Letra importada.');
+                  }
+                },
+                onClear: ctrl.clearLyrics,
+                onSeekSec: (sec) => ctrl.seek((sec * kSampleRate).round()),
+                onToggleExpand: () =>
+                    setState(() => _lyricsExpanded = !_lyricsExpanded),
+                onClose: () => setState(() => _showLyricsPanel = false),
+              ),
+            ),
           // Contextual bar for selected clip
           if (selectedClip != null &&
               selectedClipTrackId != null &&
@@ -1494,7 +1535,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Container(
               padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
               decoration: const BoxDecoration(
-                color: Color(0xFF1D222B),
+                color: Color(0xFF0E0F13),
                 border: Border(top: BorderSide(color: Colors.white12)),
               ),
               child: Row(
@@ -1552,7 +1593,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (ctrl.isRecording)
             Container(
               height: 6,
-              color: const Color(0xFF14171D),
+              color: const Color(0xFF08080B),
               alignment: Alignment.centerLeft,
               child: FractionallySizedBox(
                 widthFactor: ctrl.inputLevel.clamp(0.02, 1.0),
@@ -1572,7 +1613,7 @@ class _HomeScreenState extends State<HomeScreen> {
               14,
             ),
             decoration: const BoxDecoration(
-              color: Color(0xFF14171D),
+              color: Color(0xFF08080B),
               border: Border(top: BorderSide(color: Colors.white12)),
             ),
             child: SafeArea(
@@ -1600,7 +1641,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF1E232B),
+                              color: const Color(0xFF13151B),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
@@ -1621,7 +1662,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       .colorScheme
                                       .primary
                                       .withValues(alpha: 0.18)
-                                  : const Color(0xFF1E232B),
+                                  : const Color(0xFF13151B),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
                                 color: ctrl.metronomeEnabled
@@ -1681,6 +1722,28 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          ),
+                          SizedBox(width: isNarrow ? 2 : 4),
+                          IconButton(
+                            tooltip: 'Letra de la canción',
+                            padding: EdgeInsets.zero,
+                            style: isNarrow
+                                ? IconButton.styleFrom(
+                                    minimumSize: const Size(34, 34),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  )
+                                : null,
+                            onPressed: () => setState(
+                              () => _showLyricsPanel = !_showLyricsPanel,
+                            ),
+                            icon: Icon(
+                              Icons.lyrics_outlined,
+                              size: isNarrow ? 20 : 22,
+                              color: (_showLyricsPanel || ctrl.hasLyrics)
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Colors.white60,
                             ),
                           ),
                         ],
