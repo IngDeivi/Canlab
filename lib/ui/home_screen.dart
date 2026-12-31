@@ -21,15 +21,18 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _hScroll = ScrollController();
-  final GlobalKey _timelineKey = GlobalKey();
+  final ScrollController _vScroll = ScrollController();
+  final GlobalKey _timelineViewportKey = GlobalKey();
   final Map<int, Offset> _pointers = {};
   double? _pinchStartDist;
   double _pinchStartPps = 60.0;
   double _pinchFocalTimeSec = 0.0;
+  int _lastAutoScrollSample = -1;
 
   @override
   void dispose() {
     _hScroll.dispose();
+    _vScroll.dispose();
     super.dispose();
   }
 
@@ -68,7 +71,18 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => FxSheet(
         title: 'FX · ${track.name}',
         initialFx: track.fx,
+        initialHistory: track.fxHistory,
+        initialCustomPresets: ctrl.customFxPresets,
         onChanged: (fx) => ctrl.updateTrackFx(track.id, fx),
+        onRecordHistory: (desc, fx, baseline) => ctrl.recordTrackFxHistory(
+          track.id,
+          desc,
+          fx,
+          baselineFx: baseline,
+        ),
+        onClearHistory: () => ctrl.clearTrackFxHistory(track.id),
+        onSaveCustomPreset: ctrl.saveCustomFxPreset,
+        onDeleteCustomPreset: ctrl.deleteCustomFxPreset,
       ),
     );
   }
@@ -82,21 +96,16 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => FxSheet(
         title: 'Master FX',
         initialFx: m.toTrackFx(),
+        initialHistory: ctrl.masterFxHistory,
         isMaster: true,
-        onChanged: (fx) => ctrl.updateMasterFx(
-          MasterFx(
-            eqOn: fx.eqOn,
-            lowGainDb: fx.lowGainDb,
-            midGainDb: fx.midGainDb,
-            highGainDb: fx.highGainDb,
-            compOn: fx.compOn,
-            compThresholdDb: fx.compThresholdDb,
-            compRatio: fx.compRatio,
-            compAttackMs: fx.compAttackMs,
-            compReleaseMs: fx.compReleaseMs,
-            compMakeupDb: fx.compMakeupDb,
-          ),
+        onChanged: (fx) => ctrl.updateMasterFx(MasterFx.fromTrackFx(fx)),
+        onRecordHistory: (desc, fx, baseline) => ctrl.recordMasterFxHistory(
+          desc,
+          MasterFx.fromTrackFx(fx),
+          baselineMaster:
+              baseline != null ? MasterFx.fromTrackFx(baseline) : null,
         ),
+        onClearHistory: ctrl.clearMasterFxHistory,
       ),
     );
   }
@@ -173,19 +182,39 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _deleteClip(ProjectController ctrl, String trackId, String clipId) {
-    final removed = ctrl.removeClip(trackId, clipId);
-    if (removed == null || !mounted) return;
+  void _showUndoSnackBar(String message, VoidCallback onUndo) {
+    if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text('Fragmento "${removed.name}" eliminado'),
+        content: Text(message),
+        duration: const Duration(seconds: 3),
+        persist: false,
         action: SnackBarAction(
           label: 'Deshacer',
-          onPressed: () => ctrl.restoreClip(trackId, removed),
+          onPressed: onUndo,
         ),
       ),
+    );
+  }
+
+  void _deleteClip(ProjectController ctrl, String trackId, String clipId) {
+    final removed = ctrl.removeClip(trackId, clipId);
+    if (removed == null || !mounted) return;
+    _showUndoSnackBar(
+      'Fragmento "${removed.name}" eliminado',
+      () => ctrl.restoreClip(trackId, removed),
+    );
+  }
+
+  void _deleteTrack(ProjectController ctrl, String trackId) {
+    final removed = ctrl.removeTrack(trackId);
+    if (removed == null || !mounted) return;
+    final (track, index) = removed;
+    _showUndoSnackBar(
+      'Pista "${track.name}" eliminada',
+      () => ctrl.restoreTrack(track, index),
     );
   }
 
@@ -361,6 +390,169 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     await ctrl.createNewProject();
     if (mounted) _showSnack('Nuevo proyecto listo.');
+  }
+
+  void _showMetronomeSheet(ProjectController ctrl) {
+    final tapTimes = <DateTime>[];
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Consumer<ProjectController>(
+        builder: (ctx, c, _) {
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.timer_outlined,
+                        color: Theme.of(ctx).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Metrónomo y BPM',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Switch(
+                        value: c.metronomeEnabled,
+                        onChanged: (_) => c.toggleMetronome(),
+                      ),
+                    ],
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Cuenta regresiva al grabar (1–2–3–4)',
+                      style: TextStyle(fontSize: 13.5),
+                    ),
+                    subtitle: const Text(
+                      'Suena 1 compás antes de empezar a grabar',
+                      style: TextStyle(fontSize: 12, color: Colors.white54),
+                    ),
+                    value: c.countInEnabled,
+                    onChanged: c.metronomeEnabled
+                        ? (v) => c.setCountInEnabled(v)
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  Center(
+                    child: Text(
+                      '${c.bpm} BPM',
+                      style: const TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(56, 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () => c.setBpm(c.bpm - 5),
+                        child: const Text('-5'),
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(56, 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () => c.setBpm(c.bpm - 1),
+                        child: const Text('-1'),
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(56, 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () => c.setBpm(c.bpm + 1),
+                        child: const Text('+1'),
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(56, 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () => c.setBpm(c.bpm + 5),
+                        child: const Text('+5'),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: c.bpm.toDouble(),
+                    min: 40,
+                    max: 240,
+                    divisions: 200,
+                    onChanged: (v) => c.setBpm(v.round()),
+                  ),
+                  const SizedBox(height: 4),
+                  FilledButton.tonalIcon(
+                    onPressed: () {
+                      final now = DateTime.now();
+                      if (tapTimes.isNotEmpty &&
+                          now.difference(tapTimes.last).inMilliseconds > 2500) {
+                        tapTimes.clear();
+                      }
+                      tapTimes.add(now);
+                      if (tapTimes.length > 6) {
+                        tapTimes.removeAt(0);
+                      }
+                      if (tapTimes.length >= 2) {
+                        int totalMs = 0;
+                        for (int i = 1; i < tapTimes.length; i++) {
+                          totalMs += tapTimes[i]
+                              .difference(tapTimes[i - 1])
+                              .inMilliseconds;
+                        }
+                        final avgMs = totalMs / (tapTimes.length - 1);
+                        if (avgMs > 0) {
+                          c.setBpm((60000.0 / avgMs).round());
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.touch_app_outlined),
+                    label: const Text('Tap Tempo (tocar al ritmo)'),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'El metrónomo no se incluye en el audio exportado.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11.5, color: Colors.white54),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _showSettingsDialog(ProjectController ctrl) {
@@ -666,8 +858,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Offset _toTimelineLocal(Offset globalPos) {
-    final ctx = _timelineKey.currentContext;
+  Offset _toViewportLocal(Offset globalPos) {
+    final ctx = _timelineViewportKey.currentContext;
     if (ctx != null) {
       final box = ctx.findRenderObject() as RenderBox?;
       if (box != null && box.hasSize) {
@@ -682,15 +874,14 @@ class _HomeScreenState extends State<HomeScreen> {
     _pointers[event.pointer] = event.position;
     if (_pointers.length == 2) {
       final pts = _pointers.values.toList();
-      final p1 = _toTimelineLocal(pts[0]);
-      final p2 = _toTimelineLocal(pts[1]);
+      final p1 = _toViewportLocal(pts[0]);
+      final p2 = _toViewportLocal(pts[1]);
       _pinchStartDist = (p1 - p2).distance.clamp(1.0, double.infinity);
       _pinchStartPps = ctrl.pixelsPerSecond;
       final focalX = (p1.dx + p2.dx) * 0.5;
       final scrollOff = _hScroll.hasClients ? _hScroll.offset : 0.0;
       _pinchFocalTimeSec =
-          (scrollOff + focalX - TrackLane.headerWidth).clamp(0.0, double.infinity) /
-              _pinchStartPps;
+          (scrollOff + focalX).clamp(0.0, double.infinity) / _pinchStartPps;
       setState(() {});
     } else if (!wasPinching && _pointers.length > 2) {
       setState(() {});
@@ -702,8 +893,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _pointers[event.pointer] = event.position;
     if (_pointers.length == 2 && _pinchStartDist != null) {
       final pts = _pointers.values.toList();
-      final p1 = _toTimelineLocal(pts[0]);
-      final p2 = _toTimelineLocal(pts[1]);
+      final p1 = _toViewportLocal(pts[0]);
+      final p2 = _toViewportLocal(pts[1]);
       final currDist = (p1 - p2).distance.clamp(1.0, double.infinity);
       final newPps =
           (_pinchStartPps * (currDist / _pinchStartDist!)).clamp(15.0, 600.0);
@@ -711,8 +902,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final focalX = (p1.dx + p2.dx) * 0.5;
       final targetOffset =
-          (_pinchFocalTimeSec * newPps - (focalX - TrackLane.headerWidth))
-              .clamp(0.0, double.infinity);
+          (_pinchFocalTimeSec * newPps - focalX).clamp(0.0, double.infinity);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_hScroll.hasClients) return;
         final maxExtent = _hScroll.position.maxScrollExtent;
@@ -744,18 +934,24 @@ class _HomeScreenState extends State<HomeScreen> {
     final isPinching = _pointers.length >= 2;
     final scrollPhysics = isPinching ? const NeverScrollableScrollPhysics() : null;
 
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final bool isNarrow = screenWidth < 380;
+    final double headerWidth = isNarrow
+        ? 128.0
+        : (screenWidth >= 600 ? 156.0 : TrackLane.defaultHeaderWidth);
+
     final totalSec = math.max(
       30.0,
-      (ctrl.project.totalSamples / kSampleRate) + 10.0,
+      (ctrl.project.totalSamples / kSampleRate) + 15.0,
     );
-    final timelineWidth = totalSec * ctrl.pixelsPerSecond;
     final playheadX = (ctrl.playheadSample / kSampleRate) * ctrl.pixelsPerSecond;
-
     final bool busy = ctrl.isRendering || ctrl.isSaving || ctrl.isLoadingProject;
+    final compactActionConstraints =
+        const BoxConstraints(minWidth: 34, minHeight: 34);
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 12,
+        titleSpacing: 10,
         title: GestureDetector(
           onTap: () => _showRenameProjectDialog(ctrl),
           child: Column(
@@ -765,12 +961,16 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Canlab',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  const Flexible(
+                    child: Text(
+                      'Canlab',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
                   ),
                   if (busy) ...[
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     const SizedBox(
                       width: 12,
                       height: 12,
@@ -791,22 +991,25 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           IconButton(
             tooltip: 'Guardar proyecto',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.save_outlined),
+            padding: EdgeInsets.zero,
+            constraints: compactActionConstraints,
+            icon: const Icon(Icons.save_outlined, size: 21),
             onPressed: ctrl.isRecording || ctrl.isSaving
                 ? null
                 : () => _handleSaveProject(ctrl, auth),
           ),
           IconButton(
             tooltip: 'Mis proyectos',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.folder_outlined),
+            padding: EdgeInsets.zero,
+            constraints: compactActionConstraints,
+            icon: const Icon(Icons.folder_outlined, size: 21),
             onPressed: ctrl.isRecording ? null : _openProjectsScreen,
           ),
           IconButton(
             tooltip: 'Importar audio',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.file_upload_outlined),
+            padding: EdgeInsets.zero,
+            constraints: compactActionConstraints,
+            icon: const Icon(Icons.file_download_outlined, size: 21),
             onPressed: ctrl.isRecording
                 ? null
                 : () async {
@@ -816,77 +1019,83 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           IconButton(
             tooltip: 'Exportar audio',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.file_download_outlined),
+            padding: EdgeInsets.zero,
+            constraints: compactActionConstraints,
+            icon: const Icon(Icons.file_upload_outlined, size: 21),
             onPressed: ctrl.isRecording ? null : () => _showExportSheet(ctrl),
           ),
-          PopupMenuButton<String>(
-            tooltip: 'Más opciones',
-            padding: EdgeInsets.zero,
-            onSelected: (value) {
-              switch (value) {
-                case 'master_fx':
-                  _openMasterFx(ctrl);
-                  break;
-                case 'save_as':
-                  if (!ctrl.isRecording) {
-                    _showSaveProjectDialog(ctrl, auth, saveAsNew: true);
-                  }
-                  break;
-                case 'new_project':
-                  if (!ctrl.isRecording) _confirmNewProject(ctrl);
-                  break;
-                case 'settings':
-                  _showSettingsDialog(ctrl);
-                  break;
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'master_fx',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.graphic_eq),
-                  title: Text('Master FX'),
+          SizedBox(
+            width: 34,
+            child: PopupMenuButton<String>(
+              tooltip: 'Más opciones',
+              padding: EdgeInsets.zero,
+              iconSize: 21,
+              onSelected: (value) {
+                switch (value) {
+                  case 'master_fx':
+                    _openMasterFx(ctrl);
+                    break;
+                  case 'save_as':
+                    if (!ctrl.isRecording) {
+                      _showSaveProjectDialog(ctrl, auth, saveAsNew: true);
+                    }
+                    break;
+                  case 'new_project':
+                    if (!ctrl.isRecording) _confirmNewProject(ctrl);
+                    break;
+                  case 'settings':
+                    _showSettingsDialog(ctrl);
+                    break;
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'master_fx',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.graphic_eq),
+                    title: Text('Master FX'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'save_as',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.save_as_outlined),
-                  title: Text('Guardar copia como…'),
+                PopupMenuItem(
+                  value: 'save_as',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.save_as_outlined),
+                    title: Text('Guardar copia como…'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'new_project',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.note_add_outlined),
-                  title: Text('Nuevo proyecto'),
+                PopupMenuItem(
+                  value: 'new_project',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.note_add_outlined),
+                    title: Text('Nuevo proyecto'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'settings',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.settings_outlined),
-                  title: Text('Ajustes'),
+                PopupMenuItem(
+                  value: 'settings',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.settings_outlined),
+                    title: Text('Ajustes'),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           IconButton(
             tooltip: user != null ? 'Cuenta (${user.displayLabel})' : 'Cuenta',
-            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: compactActionConstraints,
             onPressed: () => _showAccountSheet(auth),
             icon: user != null
                 ? CircleAvatar(
-                    radius: 13,
+                    radius: 12,
                     backgroundColor: Theme.of(context).colorScheme.primary,
                     backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
                     onBackgroundImageError: hasPhoto ? (_, _) {} : null,
@@ -895,59 +1104,79 @@ class _HomeScreenState extends State<HomeScreen> {
                         : Text(
                             user.initial,
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
                               color: Colors.black,
                             ),
                           ),
                   )
-                : const Icon(Icons.account_circle_outlined),
+                : const Icon(Icons.account_circle_outlined, size: 22),
           ),
+          const SizedBox(width: 2),
         ],
       ),
       body: Column(
         children: [
-          // Main timeline area with two-finger pinch-to-zoom listener
+          // Main split timeline: pinned left headers + horizontally scrollable right lanes.
+          // Pinch-to-zoom is attached strictly to the track timeline lanes only.
           Expanded(
-            child: ctrl.tracks.isEmpty
-                ? Center(
-                    child: Text(
-                      'Pulsa "+ Pista" o importa un audio para empezar.',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.copyWith(color: Colors.white54),
-                    ),
-                  )
-                : Listener(
-                    key: _timelineKey,
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: (e) => _onPointerDown(e, ctrl),
-                    onPointerMove: (e) => _onPointerMove(e, ctrl),
-                    onPointerUp: _onPointerEnd,
-                    onPointerCancel: _onPointerEnd,
-                    child: SingleChildScrollView(
-                      physics: scrollPhysics,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Scrollable synchronized track area
-                          Expanded(
-                            child: SingleChildScrollView(
-                              controller: _hScroll,
-                              scrollDirection: Axis.horizontal,
-                              physics: scrollPhysics,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Ruler row
-                                  Row(
+            child: Stack(
+              children: [
+                ctrl.tracks.isEmpty
+                    ? Center(
+                        child: Text(
+                          'Pulsa "+ Pista" o importa un audio para empezar.',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(color: Colors.white54),
+                        ),
+                      )
+                    : LayoutBuilder(
+                    builder: (context, bodyConstraints) {
+                      final double bodyHeight = bodyConstraints.maxHeight;
+                      final double tracksHeight =
+                          ctrl.tracks.length * (TrackLane.laneHeight + 4.0);
+                      final double bottomSpacerHeight =
+                          math.max(96.0, bodyHeight - 26.0 - tracksHeight);
+
+                      return SingleChildScrollView(
+                        controller: _vScroll,
+                        physics: scrollPhysics,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Sticky left track headers column; swiping horizontally
+                            // outside sliders forwards scroll to the timeline.
+                            GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onHorizontalDragUpdate: (details) {
+                                if (!_hScroll.hasClients ||
+                                    _pointers.length >= 2) {
+                                  return;
+                                }
+                                final double next =
+                                    (_hScroll.offset - details.delta.dx).clamp(
+                                  0.0,
+                                  _hScroll.position.maxScrollExtent,
+                                );
+                                _hScroll.jumpTo(next);
+                              },
+                              child: SizedBox(
+                                width: headerWidth,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight: bodyHeight,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Container(
-                                        width: TrackLane.headerWidth,
+                                        width: headerWidth,
                                         height: 26,
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 8),
+                                            horizontal: 6),
                                         alignment: Alignment.centerLeft,
                                         decoration: const BoxDecoration(
                                           color: Color(0xFF15181E),
@@ -965,118 +1194,298 @@ class _HomeScreenState extends State<HomeScreen> {
                                               style: TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w700,
-                                                letterSpacing: 0.8,
+                                                letterSpacing: 0.6,
                                                 color: Colors.white54,
                                               ),
                                             ),
                                             const Spacer(),
                                             GestureDetector(
                                               onTap: () => ctrl.setZoom(
-                                                  ctrl.pixelsPerSecond / 1.35),
-                                              child: const Icon(Icons.zoom_out,
-                                                  size: 16,
-                                                  color: Colors.white54),
+                                                ctrl.pixelsPerSecond / 1.35,
+                                              ),
+                                              child: const Icon(
+                                                Icons.zoom_out,
+                                                size: 16,
+                                                color: Colors.white54,
+                                              ),
                                             ),
                                             const SizedBox(width: 4),
                                             GestureDetector(
                                               onTap: () => ctrl.setZoom(
-                                                  ctrl.pixelsPerSecond * 1.35),
-                                              child: const Icon(Icons.zoom_in,
-                                                  size: 16,
-                                                  color: Colors.white54),
+                                                ctrl.pixelsPerSecond * 1.35,
+                                              ),
+                                              child: const Icon(
+                                                Icons.zoom_in,
+                                                size: 16,
+                                                color: Colors.white54,
+                                              ),
                                             ),
                                           ],
                                         ),
                                       ),
-                                      GestureDetector(
-                                        onTapUp: (details) {
-                                          final double sec =
-                                              (details.localPosition.dx /
-                                                      ctrl.pixelsPerSecond)
-                                                  .clamp(0.0, 36000.0);
-                                          ctrl.seek((sec * kSampleRate).round());
-                                        },
-                                        child: Container(
-                                          width: timelineWidth,
-                                          height: 26,
-                                          color: const Color(0xFF15181E),
-                                          child: Stack(
-                                            children: [
-                                              CustomPaint(
-                                                size: Size(timelineWidth, 26),
-                                                painter: _RulerPainter(
-                                                  pixelsPerSecond:
-                                                      ctrl.pixelsPerSecond,
-                                                ),
-                                              ),
-                                              Positioned(
-                                                left: playheadX - 4,
-                                                top: 16,
-                                                child: const Icon(
-                                                  Icons.arrow_drop_down,
-                                                  size: 16,
-                                                  color: Colors.redAccent,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                                      for (final track in ctrl.tracks)
+                                        TrackHeader(
+                                          track: track,
+                                          selected:
+                                              track.id == ctrl.selectedTrackId,
+                                          width: headerWidth,
+                                          onSelect: () =>
+                                              ctrl.selectTrack(track.id),
+                                          onToggleMute: () =>
+                                              ctrl.toggleMute(track.id),
+                                          onToggleSolo: () =>
+                                              ctrl.toggleSolo(track.id),
+                                          onVolumeChanged: (v) =>
+                                              ctrl.setTrackVolume(track.id, v),
+                                          onPanChanged: (p) =>
+                                              ctrl.setTrackPan(track.id, p),
+                                          onOpenFx: () =>
+                                              _openTrackFx(ctrl, track),
+                                          onOpenAutoPitch: () =>
+                                              _openAutoPitch(ctrl, track),
+                                          onRename: () =>
+                                              _showRenameDialog(ctrl, track),
+                                          onDelete: () =>
+                                              _deleteTrack(ctrl, track.id),
                                         ),
-                                      ),
+                                      SizedBox(height: bottomSpacerHeight),
                                     ],
                                   ),
-                                  // Track lanes
-                                  for (final track in ctrl.tracks)
-                                    TrackLane(
-                                      track: track,
-                                      selected: track.id == ctrl.selectedTrackId,
-                                      selectedClipId:
-                                          track.id == selectedClipTrackId
-                                              ? ctrl.selectedClipId
-                                              : null,
-                                      pixelsPerSecond: ctrl.pixelsPerSecond,
-                                      timelineWidth: timelineWidth,
-                                      playheadSample: ctrl.playheadSample,
-                                      onSelect: () => ctrl.selectTrack(track.id),
-                                      onToggleMute: () =>
-                                          ctrl.toggleMute(track.id),
-                                      onToggleSolo: () =>
-                                          ctrl.toggleSolo(track.id),
-                                      onVolumeChanged: (v) =>
-                                          ctrl.setTrackVolume(track.id, v),
-                                      onPanChanged: (p) =>
-                                          ctrl.setTrackPan(track.id, p),
-                                      onOpenFx: () => _openTrackFx(ctrl, track),
-                                      onOpenAutoPitch: () =>
-                                          _openAutoPitch(ctrl, track),
-                                      onDelete: () => ctrl.removeTrack(track.id),
-                                      onRename: () =>
-                                          _showRenameDialog(ctrl, track),
-                                      onSelectClip: (clipId) =>
-                                          ctrl.selectClip(track.id, clipId),
-                                      onClipLongPress: (clipId) {
-                                        for (final c in track.clips) {
-                                          if (c.id == clipId) {
-                                            _showClipActionsSheet(
-                                                ctrl, track.id, c);
-                                            break;
-                                          }
-                                        }
-                                      },
-                                      onClearClipSelection:
-                                          ctrl.clearClipSelection,
-                                      onMoveClip: (clipId, start) =>
-                                          ctrl.moveClip(track.id, clipId, start),
-                                      onSeek: (sample) => ctrl.seek(sample),
-                                    ),
-                                  const SizedBox(height: 80),
-                                ],
+                                ),
                               ),
                             ),
+                            // Right horizontally scrollable timeline viewport (no visible scrollbar)
+                            Expanded(
+                              child: LayoutBuilder(
+                                key: _timelineViewportKey,
+                                builder: (context, constraints) {
+                                  final double viewportWidth =
+                                      constraints.maxWidth;
+                                  final double timelineWidth = math.max(
+                                    viewportWidth,
+                                    totalSec * ctrl.pixelsPerSecond,
+                                  );
+
+                                  // Follow playhead automatically while playing or recording
+                                  if ((ctrl.isPlaying || ctrl.isRecording) &&
+                                      !isPinching &&
+                                      ctrl.playheadSample !=
+                                          _lastAutoScrollSample &&
+                                      _hScroll.hasClients) {
+                                    final double curOffset = _hScroll.offset;
+                                    if (playheadX >
+                                            curOffset + viewportWidth - 36 ||
+                                        playheadX < curOffset) {
+                                      _lastAutoScrollSample =
+                                          ctrl.playheadSample;
+                                      final double target =
+                                          (playheadX - viewportWidth * 0.25)
+                                              .clamp(0.0, double.infinity);
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                        (_) {
+                                          if (!mounted || !_hScroll.hasClients) {
+                                            return;
+                                          }
+                                          _hScroll.jumpTo(target.clamp(
+                                            0.0,
+                                            _hScroll.position.maxScrollExtent,
+                                          ));
+                                        },
+                                      );
+                                    }
+                                  }
+
+                                  return SingleChildScrollView(
+                                    controller: _hScroll,
+                                    scrollDirection: Axis.horizontal,
+                                    physics: scrollPhysics,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: bodyHeight,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          // Ruler strip (outside pinch-to-zoom listener)
+                                          GestureDetector(
+                                            onTapUp: (details) {
+                                              final double sec =
+                                                  (details.localPosition.dx /
+                                                          ctrl.pixelsPerSecond)
+                                                      .clamp(0.0, 36000.0);
+                                              ctrl.seek(
+                                                  (sec * kSampleRate).round());
+                                            },
+                                            child: Container(
+                                              width: timelineWidth,
+                                              height: 26,
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFF15181E),
+                                                border: Border(
+                                                  bottom: BorderSide(
+                                                    color: Colors.white12,
+                                                  ),
+                                                ),
+                                              ),
+                                              child: Stack(
+                                                children: [
+                                                  CustomPaint(
+                                                    size:
+                                                        Size(timelineWidth, 26),
+                                                    painter: _RulerPainter(
+                                                      pixelsPerSecond:
+                                                          ctrl.pixelsPerSecond,
+                                                      bpm: ctrl.bpm,
+                                                      showBeatGrid:
+                                                          ctrl.metronomeEnabled,
+                                                    ),
+                                                  ),
+                                                  Positioned(
+                                                    left: playheadX - 4,
+                                                    top: 16,
+                                                    child: const Icon(
+                                                      Icons.arrow_drop_down,
+                                                      size: 16,
+                                                      color: Colors.redAccent,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          // Track lanes ONLY: pinch-to-zoom listener scoped here
+                                          Listener(
+                                            behavior:
+                                                HitTestBehavior.translucent,
+                                            onPointerDown: (e) =>
+                                                _onPointerDown(e, ctrl),
+                                            onPointerMove: (e) =>
+                                                _onPointerMove(e, ctrl),
+                                            onPointerUp: _onPointerEnd,
+                                            onPointerCancel: _onPointerEnd,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                for (final track in ctrl.tracks)
+                                                  TrackTimelineLane(
+                                                    track: track,
+                                                    selected: track.id ==
+                                                        ctrl.selectedTrackId,
+                                                    selectedClipId: track.id ==
+                                                            selectedClipTrackId
+                                                        ? ctrl.selectedClipId
+                                                        : null,
+                                                    pixelsPerSecond:
+                                                        ctrl.pixelsPerSecond,
+                                                    timelineWidth:
+                                                        timelineWidth,
+                                                    playheadSample:
+                                                        ctrl.playheadSample,
+                                                    bpm: ctrl.bpm,
+                                                    showBeatGrid:
+                                                        ctrl.metronomeEnabled,
+                                                    onSelect: () => ctrl
+                                                        .selectTrack(track.id),
+                                                    onSelectClip: (clipId) =>
+                                                        ctrl.selectClip(
+                                                            track.id, clipId),
+                                                    onClipLongPress: (clipId) {
+                                                      for (final c
+                                                          in track.clips) {
+                                                        if (c.id == clipId) {
+                                                          _showClipActionsSheet(
+                                                              ctrl,
+                                                              track.id,
+                                                              c);
+                                                          break;
+                                                        }
+                                                      }
+                                                    },
+                                                    onClearClipSelection:
+                                                        ctrl.clearClipSelection,
+                                                    onMoveClip:
+                                                        (clipId, start) =>
+                                                            ctrl.moveClip(
+                                                                track.id,
+                                                                clipId,
+                                                                start),
+                                                    onSeek: (sample) =>
+                                                        ctrl.seek(sample),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                          // Full-height empty area below tracks:
+                                          // scrollable horizontally, outside pinch-to-zoom listener.
+                                          SizedBox(
+                                            width: timelineWidth,
+                                            height: bottomSpacerHeight,
+                                            child: const ColoredBox(
+                                              color: Colors.transparent,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                if (ctrl.isCountingIn)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        alignment: Alignment.center,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 36,
+                            vertical: 22,
                           ),
-                        ],
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1A1F28),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Theme.of(context).colorScheme.primary,
+                              width: 2,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${ctrl.countInBeat}',
+                                style: TextStyle(
+                                  fontSize: 56,
+                                  fontWeight: FontWeight.w800,
+                                  color: Theme.of(context).colorScheme.primary,
+                                  height: 1.0,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Preparado…',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
+              ],
+            ),
           ),
           // Contextual bar for selected clip
           if (selectedClip != null &&
@@ -1156,94 +1565,238 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           // Transport bar
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+            padding: EdgeInsets.fromLTRB(
+              isNarrow ? 8 : 16,
+              10,
+              isNarrow ? 8 : 16,
+              14,
+            ),
             decoration: const BoxDecoration(
               color: Color(0xFF14171D),
               border: Border(top: BorderSide(color: Colors.white12)),
             ),
             child: SafeArea(
               top: false,
-              child: Row(
-                children: [
-                  // Time display
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E232B),
-                      borderRadius: BorderRadius.circular(8),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: math.max(
+                      0.0,
+                      screenWidth - (isNarrow ? 16 : 32),
                     ),
-                    child: Text(
-                      _formatTime(ctrl.playheadSample),
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Time display
+                          Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: isNarrow ? 6 : 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E232B),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              _formatTime(ctrl.playheadSample),
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: isNarrow ? 12 : 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: isNarrow ? 4 : 8),
+                          // Metronome toggle + BPM sheet trigger
+                          Container(
+                            decoration: BoxDecoration(
+                              color: ctrl.metronomeEnabled
+                                  ? Theme.of(context)
+                                      .colorScheme
+                                      .primary
+                                      .withValues(alpha: 0.18)
+                                  : const Color(0xFF1E232B),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: ctrl.metronomeEnabled
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Colors.white12,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  borderRadius: const BorderRadius.horizontal(
+                                    left: Radius.circular(8),
+                                  ),
+                                  onTap: () => ctrl.toggleMetronome(),
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: isNarrow ? 5 : 7,
+                                      vertical: 6,
+                                    ),
+                                    child: Icon(
+                                      Icons.timer_outlined,
+                                      size: isNarrow ? 16 : 18,
+                                      color: ctrl.metronomeEnabled
+                                          ? Theme.of(context)
+                                              .colorScheme
+                                              .primary
+                                          : Colors.white60,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  borderRadius: const BorderRadius.horizontal(
+                                    right: Radius.circular(8),
+                                  ),
+                                  onTap: () => _showMetronomeSheet(ctrl),
+                                  child: Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      0,
+                                      6,
+                                      isNarrow ? 6 : 9,
+                                      6,
+                                    ),
+                                    child: Text(
+                                      '${ctrl.bpm}',
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: isNarrow ? 11.5 : 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: ctrl.metronomeEnabled
+                                            ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                            : Colors.white70,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Live mic monitor toggle
+                          IconButton(
+                            tooltip: 'Monitoreo de voz (usa auriculares)',
+                            padding: EdgeInsets.zero,
+                            style: isNarrow
+                                ? IconButton.styleFrom(
+                                    minimumSize: const Size(34, 34),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  )
+                                : null,
+                            onPressed: () async {
+                              await ctrl.toggleMonitor();
+                              if (ctrl.monitorEnabled && mounted) {
+                                _showSnack(
+                                  'Monitoreo activado (usa auriculares para evitar eco)',
+                                  duration: const Duration(seconds: 2),
+                                );
+                              }
+                            },
+                            icon: Icon(
+                              ctrl.monitorEnabled
+                                  ? Icons.headphones
+                                  : Icons.headset_off_outlined,
+                              size: isNarrow ? 21 : 24,
+                              color: ctrl.monitorEnabled
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Colors.white60,
+                            ),
+                          ),
+                          SizedBox(width: isNarrow ? 2 : 4),
+                          // Rewind
+                          IconButton(
+                            iconSize: isNarrow ? 24 : 30,
+                            padding: EdgeInsets.zero,
+                            style: isNarrow
+                                ? IconButton.styleFrom(
+                                    minimumSize: const Size(34, 34),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  )
+                                : null,
+                            tooltip: 'Ir al inicio',
+                            icon: const Icon(Icons.skip_previous),
+                            onPressed: ctrl.isRecording || ctrl.isCountingIn
+                                ? null
+                                : () => ctrl.rewind(),
+                          ),
+                          SizedBox(width: isNarrow ? 4 : 8),
+                          // Play / Pause
+                          IconButton.filled(
+                            iconSize: isNarrow ? 26 : 32,
+                            tooltip: ctrl.isPlaying ? 'Pausar' : 'Reproducir',
+                            style: IconButton.styleFrom(
+                              backgroundColor:
+                                  Theme.of(context).colorScheme.primary,
+                              foregroundColor: Colors.black,
+                              minimumSize: isNarrow
+                                  ? const Size(40, 40)
+                                  : const Size(48, 48),
+                              tapTargetSize: isNarrow
+                                  ? MaterialTapTargetSize.shrinkWrap
+                                  : null,
+                            ),
+                            icon: Icon(
+                              ctrl.isPlaying ? Icons.pause : Icons.play_arrow,
+                            ),
+                            onPressed: ctrl.isRecording || ctrl.isCountingIn
+                                ? null
+                                : () => ctrl.togglePlayPause(),
+                          ),
+                          SizedBox(width: isNarrow ? 6 : 12),
+                          // Record
+                          IconButton.filled(
+                            iconSize: isNarrow ? 24 : 30,
+                            tooltip: ctrl.isCountingIn
+                                ? 'Cancelar cuenta regresiva'
+                                : (ctrl.isRecording
+                                    ? 'Detener grabación'
+                                    : 'Grabar'),
+                            style: IconButton.styleFrom(
+                              backgroundColor:
+                                  ctrl.isRecording || ctrl.isCountingIn
+                                      ? Colors.redAccent
+                                      : Colors.red.shade900,
+                              foregroundColor: Colors.white,
+                              minimumSize: isNarrow
+                                  ? const Size(40, 40)
+                                  : const Size(48, 48),
+                              tapTargetSize: isNarrow
+                                  ? MaterialTapTargetSize.shrinkWrap
+                                  : null,
+                            ),
+                            icon: Icon(
+                              ctrl.isRecording || ctrl.isCountingIn
+                                  ? Icons.stop
+                                  : Icons.fiber_manual_record,
+                            ),
+                            onPressed: () async {
+                              final err = await ctrl.toggleRecord();
+                              if (err != null) _showSnack(err, isError: true);
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const Spacer(),
-                  // Live mic monitor toggle
-                  IconButton(
-                    tooltip: 'Monitoreo de voz (usa auriculares)',
-                    onPressed: () async {
-                      await ctrl.toggleMonitor();
-                      if (ctrl.monitorEnabled && mounted) {
-                        _showSnack(
-                          'Monitoreo activado (usa auriculares para evitar eco)',
-                          duration: const Duration(seconds: 2),
-                        );
-                      }
-                    },
-                    icon: Icon(
-                      ctrl.monitorEnabled
-                          ? Icons.headphones
-                          : Icons.headset_off_outlined,
-                      color: ctrl.monitorEnabled
-                          ? Theme.of(context).colorScheme.primary
-                          : Colors.white60,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  // Rewind
-                  IconButton(
-                    iconSize: 30,
-                    tooltip: 'Ir al inicio',
-                    icon: const Icon(Icons.skip_previous),
-                    onPressed: ctrl.isRecording ? null : () => ctrl.rewind(),
-                  ),
-                  const SizedBox(width: 8),
-                  // Play / Pause
-                  IconButton.filled(
-                    iconSize: 32,
-                    tooltip: ctrl.isPlaying ? 'Pausar' : 'Reproducir',
-                    style: IconButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Colors.black,
-                    ),
-                    icon: Icon(ctrl.isPlaying ? Icons.pause : Icons.play_arrow),
-                    onPressed:
-                        ctrl.isRecording ? null : () => ctrl.togglePlayPause(),
-                  ),
-                  const SizedBox(width: 12),
-                  // Record
-                  IconButton.filled(
-                    iconSize: 30,
-                    tooltip: ctrl.isRecording ? 'Detener grabación' : 'Grabar',
-                    style: IconButton.styleFrom(
-                      backgroundColor: ctrl.isRecording
-                          ? Colors.redAccent
-                          : Colors.red.shade900,
-                      foregroundColor: Colors.white,
-                    ),
-                    icon: Icon(
-                        ctrl.isRecording ? Icons.stop : Icons.fiber_manual_record),
-                    onPressed: () async {
-                      final err = await ctrl.toggleRecord();
-                      if (err != null) _showSnack(err, isError: true);
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1265,8 +1818,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
 class _RulerPainter extends CustomPainter {
   final double pixelsPerSecond;
+  final int bpm;
+  final bool showBeatGrid;
 
-  _RulerPainter({required this.pixelsPerSecond});
+  _RulerPainter({
+    required this.pixelsPerSecond,
+    this.bpm = 120,
+    this.showBeatGrid = false,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1278,6 +1837,46 @@ class _RulerPainter extends CustomPainter {
       ..strokeWidth = 1.0;
 
     final Rect bounds = canvas.getLocalClipBounds();
+
+    if (showBeatGrid) {
+      final int safeBpm = bpm.clamp(40, 240);
+      final double beatPx = (60.0 / safeBpm) * pixelsPerSecond;
+      final double barPx = beatPx * 4.0;
+      final int barLabelStep = barPx < 28 ? 4 : (barPx < 48 ? 2 : 1);
+      final bool drawBeatTicks = beatPx >= 18;
+
+      final int startBeat = math.max(0, (bounds.left / beatPx).floor() - 1);
+      final int endBeat = math.min(
+        (size.width / beatPx).ceil(),
+        (bounds.right / beatPx).ceil() + 1,
+      );
+
+      for (int b = startBeat; b <= endBeat; b++) {
+        final bool isBar = b % 4 == 0;
+        if (!isBar && !drawBeatTicks) continue;
+        final double x = b * beatPx;
+        canvas.drawLine(
+          Offset(x, isBar ? size.height - 12 : size.height - 5),
+          Offset(x, size.height),
+          isBar ? tickPaint : subTickPaint,
+        );
+        if (isBar) {
+          final int barNum = (b ~/ 4) + 1;
+          if ((barNum - 1) % barLabelStep == 0) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: '$barNum',
+                style: const TextStyle(fontSize: 9, color: Colors.white60),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            tp.paint(canvas, Offset(x + 3, 2));
+          }
+        }
+      }
+      return;
+    }
+
     final int startSec =
         math.max(0, (bounds.left / pixelsPerSecond).floor() - 1);
     final int endSec = math.min(
@@ -1348,5 +1947,7 @@ class _RulerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RulerPainter oldDelegate) =>
-      oldDelegate.pixelsPerSecond != pixelsPerSecond;
+      oldDelegate.pixelsPerSecond != pixelsPerSecond ||
+      oldDelegate.bpm != bpm ||
+      oldDelegate.showBeatGrid != showBeatGrid;
 }

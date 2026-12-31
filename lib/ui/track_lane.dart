@@ -6,13 +6,15 @@ import 'package:flutter/material.dart';
 
 import '../models/project.dart';
 
-class TrackLane extends StatelessWidget {
+class TrackLane {
+  static const double defaultHeaderWidth = 142.0;
+  static const double laneHeight = 112.0;
+}
+
+class TrackHeader extends StatelessWidget {
   final Track track;
   final bool selected;
-  final String? selectedClipId;
-  final double pixelsPerSecond;
-  final double timelineWidth;
-  final int playheadSample;
+  final double width;
   final VoidCallback onSelect;
   final VoidCallback onToggleMute;
   final VoidCallback onToggleSolo;
@@ -20,25 +22,14 @@ class TrackLane extends StatelessWidget {
   final ValueChanged<double> onPanChanged;
   final VoidCallback onOpenFx;
   final VoidCallback onOpenAutoPitch;
-  final VoidCallback onDelete;
   final VoidCallback onRename;
-  final ValueChanged<String> onSelectClip;
-  final ValueChanged<String> onClipLongPress;
-  final VoidCallback onClearClipSelection;
-  final void Function(String clipId, int newStartSample) onMoveClip;
-  final ValueChanged<int> onSeek;
+  final VoidCallback onDelete;
 
-  static const double headerWidth = 148.0;
-  static const double laneHeight = 112.0;
-
-  const TrackLane({
+  const TrackHeader({
     super.key,
     required this.track,
     required this.selected,
-    required this.selectedClipId,
-    required this.pixelsPerSecond,
-    required this.timelineWidth,
-    required this.playheadSample,
+    required this.width,
     required this.onSelect,
     required this.onToggleMute,
     required this.onToggleSolo,
@@ -46,8 +37,218 @@ class TrackLane extends StatelessWidget {
     required this.onPanChanged,
     required this.onOpenFx,
     required this.onOpenAutoPitch,
-    required this.onDelete,
     required this.onRename,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final trackColor = Color(track.colorValue);
+
+    return GestureDetector(
+      onTap: onSelect,
+      child: Container(
+        width: width,
+        height: TrackLane.laneHeight,
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.fromLTRB(6, 6, 4, 4),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF232833) : const Color(0xFF1D222B),
+          border: Border(
+            left: BorderSide(
+              color: selected ? trackColor : Colors.transparent,
+              width: 3,
+            ),
+            right: const BorderSide(color: Colors.white12),
+            bottom: const BorderSide(color: Colors.white10),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: trackColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: GestureDetector(
+                    onDoubleTap: onRename,
+                    child: Text(
+                      track.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    iconSize: 14,
+                    tooltip: 'Renombrar pista',
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      color: Colors.white60,
+                    ),
+                    onPressed: onRename,
+                  ),
+                ),
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    iconSize: 15,
+                    tooltip: 'Eliminar pista',
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: Colors.white54,
+                    ),
+                    onPressed: onDelete,
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: _SmallToggle(
+                    label: 'M',
+                    active: track.mute,
+                    activeColor: Colors.amber.shade700,
+                    onTap: onToggleMute,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: _SmallToggle(
+                    label: 'S',
+                    active: track.solo,
+                    activeColor: Colors.cyan.shade600,
+                    onTap: onToggleSolo,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: _SmallToggle(
+                    label: 'FX',
+                    active: track.fx.hasAnyActive,
+                    activeColor: Colors.deepPurpleAccent,
+                    onTap: onOpenFx,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: _SmallToggle(
+                    label: 'AP',
+                    active: track.autoPitch.on,
+                    activeColor: Colors.tealAccent.shade700,
+                    onTap: onOpenAutoPitch,
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                const Icon(Icons.volume_up, size: 13, color: Colors.white54),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2.5,
+                      thumbShape:
+                          const RoundSliderThumbShape(enabledThumbRadius: 5.5),
+                      overlayShape:
+                          const RoundSliderOverlayShape(overlayRadius: 10),
+                    ),
+                    child: Slider(
+                      value: track.volume.clamp(0.0, 1.5),
+                      min: 0.0,
+                      max: 1.5,
+                      onChanged: onVolumeChanged,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                const Text(
+                  'L',
+                  style: TextStyle(fontSize: 9, color: Colors.white38),
+                ),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2,
+                      activeTrackColor: Colors.white38,
+                      inactiveTrackColor: Colors.white24,
+                      thumbColor: Colors.white70,
+                      thumbShape:
+                          const RoundSliderThumbShape(enabledThumbRadius: 4.5),
+                      overlayShape:
+                          const RoundSliderOverlayShape(overlayRadius: 9),
+                    ),
+                    child: Slider(
+                      value: track.pan.clamp(-1.0, 1.0),
+                      min: -1.0,
+                      max: 1.0,
+                      onChanged: onPanChanged,
+                    ),
+                  ),
+                ),
+                const Text(
+                  'R',
+                  style: TextStyle(fontSize: 9, color: Colors.white38),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TrackTimelineLane extends StatelessWidget {
+  final Track track;
+  final bool selected;
+  final String? selectedClipId;
+  final double pixelsPerSecond;
+  final double timelineWidth;
+  final int playheadSample;
+  final int bpm;
+  final bool showBeatGrid;
+  final VoidCallback onSelect;
+  final ValueChanged<String> onSelectClip;
+  final ValueChanged<String> onClipLongPress;
+  final VoidCallback onClearClipSelection;
+  final void Function(String clipId, int newStartSample) onMoveClip;
+  final ValueChanged<int> onSeek;
+
+  const TrackTimelineLane({
+    super.key,
+    required this.track,
+    required this.selected,
+    required this.selectedClipId,
+    required this.pixelsPerSecond,
+    required this.timelineWidth,
+    required this.playheadSample,
+    this.bpm = 120,
+    this.showBeatGrid = false,
+    required this.onSelect,
     required this.onSelectClip,
     required this.onClipLongPress,
     required this.onClearClipSelection,
@@ -61,210 +262,61 @@ class TrackLane extends StatelessWidget {
     final playheadX = (playheadSample / kSampleRate) * pixelsPerSecond;
 
     return Container(
-      height: laneHeight,
+      width: timelineWidth,
+      height: TrackLane.laneHeight,
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
         color: selected ? const Color(0xFF232833) : const Color(0xFF191D24),
-        border: Border(
-          left: BorderSide(
-            color: selected ? trackColor : Colors.transparent,
-            width: 3,
-          ),
-          bottom: const BorderSide(color: Colors.white10),
+        border: const Border(
+          bottom: BorderSide(color: Colors.white10),
         ),
       ),
-      child: Row(
-        children: [
-          // Track header
-          GestureDetector(
-            onTap: onSelect,
-            child: Container(
-              width: headerWidth,
-              padding: const EdgeInsets.fromLTRB(8, 6, 6, 4),
-              decoration: const BoxDecoration(
-                color: Color(0xFF1D222B),
-                border: Border(right: BorderSide(color: Colors.white12)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: trackColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: GestureDetector(
-                          onDoubleTap: onRename,
-                          child: Text(
-                            track.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          iconSize: 15,
-                          tooltip: 'Eliminar pista',
-                          icon: const Icon(Icons.delete_outline,
-                              color: Colors.white54),
-                          onPressed: onDelete,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      _SmallToggle(
-                        label: 'M',
-                        active: track.mute,
-                        activeColor: Colors.amber.shade700,
-                        onTap: onToggleMute,
-                      ),
-                      const SizedBox(width: 4),
-                      _SmallToggle(
-                        label: 'S',
-                        active: track.solo,
-                        activeColor: Colors.cyan.shade600,
-                        onTap: onToggleSolo,
-                      ),
-                      const SizedBox(width: 4),
-                      _SmallToggle(
-                        label: 'FX',
-                        active: track.fx.hasAnyActive,
-                        activeColor: Colors.deepPurpleAccent,
-                        onTap: onOpenFx,
-                      ),
-                      const SizedBox(width: 4),
-                      _SmallToggle(
-                        label: 'AP',
-                        active: track.autoPitch.on,
-                        activeColor: Colors.tealAccent.shade700,
-                        onTap: onOpenAutoPitch,
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      const Icon(Icons.volume_up,
-                          size: 13, color: Colors.white54),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2.5,
-                            thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 5.5),
-                            overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 10),
-                          ),
-                          child: Slider(
-                            value: track.volume.clamp(0.0, 1.5),
-                            min: 0.0,
-                            max: 1.5,
-                            onChanged: onVolumeChanged,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      const Text('L',
-                          style:
-                              TextStyle(fontSize: 9, color: Colors.white38)),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2,
-                            activeTrackColor: Colors.white38,
-                            inactiveTrackColor: Colors.white24,
-                            thumbColor: Colors.white70,
-                            thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 4.5),
-                            overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 9),
-                          ),
-                          child: Slider(
-                            value: track.pan.clamp(-1.0, 1.0),
-                            min: -1.0,
-                            max: 1.0,
-                            onChanged: onPanChanged,
-                          ),
-                        ),
-                      ),
-                      const Text('R',
-                          style:
-                              TextStyle(fontSize: 9, color: Colors.white38)),
-                    ],
-                  ),
-                ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) {
+          onClearClipSelection();
+          onSelect();
+          final double sec = (details.localPosition.dx / pixelsPerSecond)
+              .clamp(0.0, 36000.0);
+          onSeek((sec * kSampleRate).round());
+        },
+        child: Stack(
+          children: [
+            // Subtle vertical time markers
+            CustomPaint(
+              size: Size(timelineWidth, TrackLane.laneHeight),
+              painter: _GridPainter(
+                pixelsPerSecond: pixelsPerSecond,
+                bpm: bpm,
+                showBeatGrid: showBeatGrid,
               ),
             ),
-          ),
-          // Clip lane (aligned inside parent horizontal scroll)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              onClearClipSelection();
-              onSelect();
-              final double sec = (details.localPosition.dx / pixelsPerSecond)
-                  .clamp(0.0, 36000.0);
-              onSeek((sec * kSampleRate).round());
-            },
-            child: SizedBox(
-              width: timelineWidth,
-              height: laneHeight,
-              child: Stack(
-                children: [
-                  // Subtle vertical time markers
-                  CustomPaint(
-                    size: Size(timelineWidth, laneHeight),
-                    painter: _GridPainter(pixelsPerSecond: pixelsPerSecond),
-                  ),
-                  // Clips
-                  for (final clip in track.clips)
-                    _ClipWidget(
-                      clip: clip,
-                      color: trackColor,
-                      selected: clip.id == selectedClipId,
-                      pixelsPerSecond: pixelsPerSecond,
-                      laneHeight: laneHeight,
-                      onTap: () => onSelectClip(clip.id),
-                      onLongPress: () => onClipLongPress(clip.id),
-                      onMove: (newStart) => onMoveClip(clip.id, newStart),
-                    ),
-                  // Playhead line
-                  Positioned(
-                    left: playheadX,
-                    top: 0,
-                    bottom: 0,
-                    child: IgnorePointer(
-                      child: Container(
-                        width: 1.5,
-                        color: Colors.redAccent,
-                      ),
-                    ),
-                  ),
-                ],
+            // Clips
+            for (final clip in track.clips)
+              _ClipWidget(
+                clip: clip,
+                color: trackColor,
+                selected: clip.id == selectedClipId,
+                pixelsPerSecond: pixelsPerSecond,
+                laneHeight: TrackLane.laneHeight,
+                onTap: () => onSelectClip(clip.id),
+                onLongPress: () => onClipLongPress(clip.id),
+                onMove: (newStart) => onMoveClip(clip.id, newStart),
+              ),
+            // Playhead line
+            Positioned(
+              left: playheadX,
+              top: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Container(
+                  width: 1.5,
+                  color: Colors.redAccent,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -288,7 +340,6 @@ class _SmallToggle extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 28,
         height: 22,
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -355,20 +406,27 @@ class _ClipWidgetState extends State<_ClipWidget> {
       child: GestureDetector(
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
-        onHorizontalDragUpdate: (details) {
-          setState(() {
-            _dragDeltaPx += details.delta.dx;
-          });
-        },
-        onHorizontalDragEnd: (_) {
-          final double newLeft =
-              (baseLeft + _dragDeltaPx).clamp(0.0, double.infinity);
-          final int newStart =
-              ((newLeft / widget.pixelsPerSecond) * kSampleRate).round();
-          setState(() => _dragDeltaPx = 0.0);
-          widget.onMove(newStart);
-        },
-        onHorizontalDragCancel: () => setState(() => _dragDeltaPx = 0.0),
+        // Allow swiping horizontally over unselected clips to scroll the timeline;
+        // once selected, dragging horizontally repositions the clip.
+        onHorizontalDragUpdate: widget.selected
+            ? (details) {
+                setState(() {
+                  _dragDeltaPx += details.delta.dx;
+                });
+              }
+            : null,
+        onHorizontalDragEnd: widget.selected
+            ? (_) {
+                final double newLeft =
+                    (baseLeft + _dragDeltaPx).clamp(0.0, double.infinity);
+                final int newStart =
+                    ((newLeft / widget.pixelsPerSecond) * kSampleRate).round();
+                setState(() => _dragDeltaPx = 0.0);
+                widget.onMove(newStart);
+              }
+            : null,
+        onHorizontalDragCancel:
+            widget.selected ? () => setState(() => _dragDeltaPx = 0.0) : null,
         child: Container(
           decoration: BoxDecoration(
             color: widget.color.withValues(alpha: widget.selected ? 0.36 : 0.24),
@@ -392,19 +450,36 @@ class _ClipWidgetState extends State<_ClipWidget> {
                 ),
               ),
               Positioned(
-                left: 5,
+                left: 4,
                 top: 2,
-                right: 5,
-                child: Text(
-                  widget.clip.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                    shadows: [Shadow(blurRadius: 2, color: Colors.black87)],
-                  ),
+                right: 4,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.selected) ...[
+                      const Icon(
+                        Icons.drag_indicator,
+                        size: 12,
+                        color: Colors.white70,
+                      ),
+                      const SizedBox(width: 2),
+                    ],
+                    Expanded(
+                      child: Text(
+                        widget.clip.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                          shadows: [
+                            Shadow(blurRadius: 2, color: Colors.black87),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -502,11 +577,50 @@ class _WaveformPainter extends CustomPainter {
 
 class _GridPainter extends CustomPainter {
   final double pixelsPerSecond;
+  final int bpm;
+  final bool showBeatGrid;
 
-  _GridPainter({required this.pixelsPerSecond});
+  _GridPainter({
+    required this.pixelsPerSecond,
+    this.bpm = 120,
+    this.showBeatGrid = false,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
+    final Rect bounds = canvas.getLocalClipBounds();
+
+    if (showBeatGrid) {
+      final int safeBpm = bpm.clamp(40, 240);
+      final double beatSec = 60.0 / safeBpm;
+      final double beatPx = beatSec * pixelsPerSecond;
+      final barPaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.14)
+        ..strokeWidth = 1.0;
+      final beatPaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.05)
+        ..strokeWidth = 1.0;
+
+      final int startBeat = math.max(0, (bounds.left / beatPx).floor() - 1);
+      final int endBeat = math.min(
+        (size.width / beatPx).ceil(),
+        (bounds.right / beatPx).ceil() + 1,
+      );
+      final bool drawSubBeats = beatPx >= 18;
+
+      for (int b = startBeat; b <= endBeat; b++) {
+        final bool isBar = b % 4 == 0;
+        if (!isBar && !drawSubBeats) continue;
+        final double x = b * beatPx;
+        canvas.drawLine(
+          Offset(x, 0),
+          Offset(x, size.height),
+          isBar ? barPaint : beatPaint,
+        );
+      }
+      return;
+    }
+
     final paint = Paint()
       ..color = Colors.white.withValues(alpha: 0.06)
       ..strokeWidth = 1.0;
@@ -514,16 +628,15 @@ class _GridPainter extends CustomPainter {
       ..color = Colors.white.withValues(alpha: 0.03)
       ..strokeWidth = 1.0;
 
-    final Rect bounds = canvas.getLocalClipBounds();
     final int startSec =
         math.max(0, (bounds.left / pixelsPerSecond).floor() - 1);
-    final int endSec =
-        math.min((size.width / pixelsPerSecond).ceil(),
-            (bounds.right / pixelsPerSecond).ceil() + 1);
+    final int endSec = math.min(
+      (size.width / pixelsPerSecond).ceil(),
+      (bounds.right / pixelsPerSecond).ceil() + 1,
+    );
 
-    final int subDivs = pixelsPerSecond >= 220
-        ? 4
-        : (pixelsPerSecond >= 110 ? 2 : 1);
+    final int subDivs =
+        pixelsPerSecond >= 220 ? 4 : (pixelsPerSecond >= 110 ? 2 : 1);
 
     for (int s = startSec; s <= endSec; s++) {
       final double x = s * pixelsPerSecond;
@@ -539,5 +652,7 @@ class _GridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GridPainter oldDelegate) =>
-      oldDelegate.pixelsPerSecond != pixelsPerSecond;
+      oldDelegate.pixelsPerSecond != pixelsPerSecond ||
+      oldDelegate.bpm != bpm ||
+      oldDelegate.showBeatGrid != showBeatGrid;
 }

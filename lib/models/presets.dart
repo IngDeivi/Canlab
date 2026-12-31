@@ -3,8 +3,24 @@ import 'project.dart';
 class FxPreset {
   final String name;
   final TrackFx fx;
+  final bool isCustom;
 
-  const FxPreset(this.name, this.fx);
+  const FxPreset(this.name, this.fx, {this.isCustom = false});
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'fx': fx.toJson(),
+      };
+
+  factory FxPreset.fromJson(Map<String, dynamic> json) {
+    final name = (json['name'] as String?)?.trim() ?? '';
+    final fxRaw = json['fx'];
+    return FxPreset(
+      name,
+      fxRaw is Map<String, dynamic> ? TrackFx.fromJson(fxRaw) : const TrackFx(),
+      isCustom: true,
+    );
+  }
 }
 
 const List<FxPreset> kFxPresets = [

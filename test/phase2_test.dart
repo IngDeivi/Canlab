@@ -101,7 +101,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.file_download_outlined));
+    await tester.tap(find.byIcon(Icons.file_upload_outlined));
     await tester.pumpAndSettle();
 
     expect(find.text('WAV'), findsOneWidget);

@@ -207,6 +207,13 @@ class LocalProjectStorage {
     }
 
     final masterRaw = map['master'];
+    final masterHistoryRaw = map['masterFxHistory'];
+    final masterFxHistory = masterHistoryRaw is List<dynamic>
+        ? masterHistoryRaw
+            .whereType<Map<String, dynamic>>()
+            .map(FxHistoryEntry.fromJson)
+            .toList()
+        : const <FxHistoryEntry>[];
     final membersRaw = map['memberIds'] as List<dynamic>? ?? const [];
     final updatedRaw = map['updatedAt'] as String?;
 
@@ -217,7 +224,9 @@ class LocalProjectStorage {
       master: masterRaw is Map<String, dynamic>
           ? MasterFx.fromJson(masterRaw)
           : const MasterFx(),
+      masterFxHistory: masterFxHistory,
       sampleRate: sampleRate,
+      bpm: ((map['bpm'] as num?)?.toInt() ?? 120).clamp(40, 240),
       updatedAt: updatedRaw != null ? DateTime.tryParse(updatedRaw)?.toLocal() : null,
       ownerId: map['ownerId'] as String?,
       memberIds: membersRaw.whereType<String>().toList(),

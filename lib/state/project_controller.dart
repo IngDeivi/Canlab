@@ -8,11 +8,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../audio/exporter.dart';
 import '../audio/importer.dart';
+import '../audio/metronome_service.dart';
 import '../audio/mixer.dart';
 import '../audio/player_service.dart';
 import '../audio/recorder_service.dart';
 import '../audio/wav.dart';
+import '../models/presets.dart';
 import '../models/project.dart';
+import '../storage/custom_presets_storage.dart';
 import '../storage/project_storage.dart';
 
 const List<int> _kTrackColors = [
@@ -41,6 +44,10 @@ class ProjectController extends ChangeNotifier {
   double _pixelsPerSecond = 60.0;
   double _inputLevel = 0.0;
   bool _monitorEnabled = false;
+  bool _metronomeEnabled = false;
+  bool _countInEnabled = true;
+  int? _countInBeat;
+  int _countInGeneration = 0;
 
   bool _isPlaying = false;
   bool _isRecording = false;
@@ -63,20 +70,31 @@ class ProjectController extends ChangeNotifier {
   final bool _audioEnabled;
   RecorderService? _recorder;
   PlayerService? _player;
+  MetronomeService? _metronome;
   final AudioImporter _importer = AudioImporter();
   final AudioExporter _exporter = AudioExporter();
   final LocalProjectStorage _storage;
+  final CustomFxPresetsStorage? _presetsStorage;
+  List<FxPreset> _customFxPresets = const [];
 
   ProjectController({
     bool initializeAudio = true,
     LocalProjectStorage? storage,
+    CustomFxPresetsStorage? presetsStorage,
   })  : _audioEnabled = initializeAudio,
-        _storage = storage ?? LocalProjectStorage() {
+        _storage = storage ?? LocalProjectStorage(),
+        _presetsStorage =
+            presetsStorage ?? (initializeAudio ? CustomFxPresetsStorage() : null) {
+    if (_presetsStorage != null) {
+      unawaited(loadCustomFxPresets());
+    }
     if (initializeAudio) {
       final player = PlayerService();
       final recorder = RecorderService();
+      final metronome = MetronomeService();
       _player = player;
       _recorder = recorder;
+      _metronome = metronome;
 
       _posSub = player.positionStream.listen((pos) {
         if (_isPlaying) {
@@ -91,6 +109,7 @@ class ProjectController extends ChangeNotifier {
           _playheadSample = 0;
           player.pause();
           player.seek(Duration.zero);
+          metronome.stop();
           notifyListeners();
         }
       });
@@ -115,6 +134,8 @@ class ProjectController extends ChangeNotifier {
   bool get isLoadingProject => _isLoadingProject;
   List<Track> get tracks => _project.tracks;
   MasterFx get masterFx => _project.master;
+  List<FxHistoryEntry> get masterFxHistory => _project.masterFxHistory;
+  List<FxPreset> get customFxPresets => List.unmodifiable(_customFxPresets);
   String? get selectedTrackId => _selectedTrackId;
   String? get selectedClipId => _selectedClipId;
   String? get selectedClipTrackId => _selectedClipTrackId;
@@ -123,6 +144,11 @@ class ProjectController extends ChangeNotifier {
   double get pixelsPerSecond => _pixelsPerSecond;
   double get inputLevel => _inputLevel;
   bool get monitorEnabled => _monitorEnabled;
+  int get bpm => _project.bpm;
+  bool get metronomeEnabled => _metronomeEnabled;
+  bool get countInEnabled => _countInEnabled;
+  int? get countInBeat => _countInBeat;
+  bool get isCountingIn => _countInBeat != null;
   bool get isPlaying => _isPlaying;
   bool get isRecording => _isRecording;
   bool get isRendering => _isRendering;
@@ -195,6 +221,43 @@ class ProjectController extends ChangeNotifier {
     }
   }
 
+  void setBpm(int value) {
+    final int clamped = value.clamp(40, 240);
+    if (clamped == _project.bpm) return;
+    _project = _project.copyWith(bpm: clamped);
+    _hasUnsavedChanges = true;
+    notifyListeners();
+    if ((_isPlaying || _isRecording) && _metronomeEnabled) {
+      _metronome?.startLoop(bpm: clamped, fromSample: _playheadSample);
+    }
+  }
+
+  Future<void> toggleMetronome() async {
+    _metronomeEnabled = !_metronomeEnabled;
+    notifyListeners();
+    if (_isPlaying || _isRecording) {
+      if (_metronomeEnabled) {
+        await _metronome?.startLoop(bpm: bpm, fromSample: _playheadSample);
+      } else {
+        await _metronome?.stop();
+      }
+    }
+  }
+
+  void setCountInEnabled(bool enabled) {
+    if (_countInEnabled == enabled) return;
+    _countInEnabled = enabled;
+    notifyListeners();
+  }
+
+  void cancelCountIn() {
+    if (_countInBeat == null) return;
+    _countInGeneration++;
+    _countInBeat = null;
+    _metronome?.stop();
+    notifyListeners();
+  }
+
   void setProjectName(String name) {
     final trimmed = name.trim();
     if (trimmed.isEmpty || trimmed == _project.name) return;
@@ -246,8 +309,10 @@ class ProjectController extends ChangeNotifier {
 
   Future<String?> openSavedProject(String projectId) async {
     if (_isLoadingProject || _isRecording) return null;
+    cancelCountIn();
     if (_isPlaying) {
       await _player?.pause();
+      await _metronome?.stop();
       _isPlaying = false;
     }
     _debounceTimer?.cancel();
@@ -294,8 +359,10 @@ class ProjectController extends ChangeNotifier {
 
   Future<void> createNewProject({String name = 'Proyecto sin título'}) async {
     if (_isRecording) return;
+    cancelCountIn();
     if (_isPlaying) {
       await _player?.pause();
+      await _metronome?.stop();
       _isPlaying = false;
     }
     _debounceTimer?.cancel();
@@ -329,6 +396,12 @@ class ProjectController extends ChangeNotifier {
       for (final c in t.clips) {
         check(c.id);
       }
+      for (final h in t.fxHistory) {
+        check(h.id);
+      }
+    }
+    for (final h in project.masterFxHistory) {
+      check(h.id);
     }
     _nextId = maxNum;
   }
@@ -352,7 +425,10 @@ class ProjectController extends ChangeNotifier {
     return track;
   }
 
-  void removeTrack(String id) {
+  (Track, int)? removeTrack(String id) {
+    final idx = _project.tracks.indexWhere((t) => t.id == id);
+    if (idx == -1) return null;
+    final removed = _project.tracks[idx];
     final next = _project.tracks.where((t) => t.id != id).toList();
     _caches.remove(id);
     _project = _project.copyWith(tracks: next);
@@ -364,6 +440,23 @@ class ProjectController extends ChangeNotifier {
       _selectedClipId = null;
     }
     _markDirty();
+    if (!hasAudio && _isPlaying) {
+      _isPlaying = false;
+      _player?.pause();
+      _metronome?.stop();
+      notifyListeners();
+    }
+    return (removed, idx);
+  }
+
+  void restoreTrack(Track track, int index) {
+    if (_project.tracks.any((t) => t.id == track.id)) return;
+    final next = List<Track>.from(_project.tracks);
+    next.insert(index.clamp(0, next.length), track);
+    _project = _project.copyWith(tracks: next);
+    _selectedTrackId = track.id;
+    _caches[track.id] = _TrackCache();
+    _markDirty(scheduleRender: track.clips.isNotEmpty);
   }
 
   void renameTrack(String id, String name) {
@@ -403,6 +496,125 @@ class ProjectController extends ChangeNotifier {
   void updateMasterFx(MasterFx fx) {
     _project = _project.copyWith(master: fx);
     _markDirty();
+  }
+
+  void recordTrackFxHistory(
+    String trackId,
+    String description,
+    TrackFx fx, {
+    TrackFx? baselineFx,
+  }) {
+    Track? target;
+    for (final t in _project.tracks) {
+      if (t.id == trackId) {
+        target = t;
+        break;
+      }
+    }
+    if (target == null) return;
+    final current = target.fxHistory;
+    final now = DateTime.now();
+    final newEntry = FxHistoryEntry(
+      id: _genId('fxh'),
+      description: description,
+      timestamp: now,
+      fx: fx,
+    );
+    final List<FxHistoryEntry> nextHistory;
+    if (current.isEmpty && baselineFx != null) {
+      final baseEntry = FxHistoryEntry(
+        id: _genId('fxh'),
+        description: 'Estado inicial',
+        timestamp: now,
+        fx: baselineFx,
+      );
+      nextHistory = [newEntry, baseEntry];
+    } else {
+      nextHistory = [newEntry, ...current].take(kMaxFxHistoryEntries).toList();
+    }
+    _updateTrack(
+      trackId,
+      (t) => t.copyWith(fxHistory: nextHistory),
+      invalidateFx: false,
+    );
+  }
+
+  void clearTrackFxHistory(String trackId) {
+    _updateTrack(
+      trackId,
+      (t) => t.copyWith(fxHistory: const []),
+      invalidateFx: false,
+    );
+  }
+
+  void recordMasterFxHistory(
+    String description,
+    MasterFx master, {
+    MasterFx? baselineMaster,
+  }) {
+    final current = _project.masterFxHistory;
+    final now = DateTime.now();
+    final newEntry = FxHistoryEntry(
+      id: _genId('fxh'),
+      description: description,
+      timestamp: now,
+      fx: master.toTrackFx(),
+    );
+    final List<FxHistoryEntry> nextHistory;
+    if (current.isEmpty && baselineMaster != null) {
+      final baseEntry = FxHistoryEntry(
+        id: _genId('fxh'),
+        description: 'Estado inicial',
+        timestamp: now,
+        fx: baselineMaster.toTrackFx(),
+      );
+      nextHistory = [newEntry, baseEntry];
+    } else {
+      nextHistory = [newEntry, ...current].take(kMaxFxHistoryEntries).toList();
+    }
+    _project = _project.copyWith(masterFxHistory: nextHistory);
+    _hasUnsavedChanges = true;
+    notifyListeners();
+  }
+
+  void clearMasterFxHistory() {
+    _project = _project.copyWith(masterFxHistory: const []);
+    _hasUnsavedChanges = true;
+    notifyListeners();
+  }
+
+  Future<void> loadCustomFxPresets() async {
+    final storage = _presetsStorage;
+    if (storage == null) return;
+    _customFxPresets = await storage.loadPresets();
+    notifyListeners();
+  }
+
+  Future<FxPreset> saveCustomFxPreset(String name, TrackFx fx) async {
+    final trimmed = name.trim();
+    final preset = FxPreset(trimmed, fx, isCustom: true);
+    final next = List<FxPreset>.from(_customFxPresets);
+    final idx = next.indexWhere(
+      (p) => p.name.toLowerCase() == trimmed.toLowerCase(),
+    );
+    if (idx != -1) {
+      next[idx] = preset;
+    } else {
+      next.add(preset);
+    }
+    _customFxPresets = next;
+    notifyListeners();
+    await _presetsStorage?.savePresets(_customFxPresets);
+    return preset;
+  }
+
+  Future<void> deleteCustomFxPreset(String name) async {
+    final lower = name.trim().toLowerCase();
+    _customFxPresets = _customFxPresets
+        .where((p) => p.name.toLowerCase() != lower)
+        .toList();
+    notifyListeners();
+    await _presetsStorage?.savePresets(_customFxPresets);
   }
 
   void moveClip(String trackId, String clipId, int newStartSample) {
@@ -598,6 +810,9 @@ class ProjectController extends ChangeNotifier {
     );
     if (_isPlaying) {
       await _player?.seek(dur);
+      if (_metronomeEnabled) {
+        await _metronome?.seekToSample(_playheadSample, bpm: bpm);
+      }
     }
     notifyListeners();
   }
@@ -608,16 +823,17 @@ class ProjectController extends ChangeNotifier {
 
   Future<void> togglePlayPause() async {
     final player = _player;
-    if (_isRecording || player == null) return;
+    if (_isRecording || isCountingIn || player == null) return;
     if (_isPlaying) {
       await player.pause();
+      await _metronome?.stop();
       _isPlaying = false;
       notifyListeners();
       return;
     }
 
-    if (!hasAudio) return;
-    if (_isDirty) {
+    if (!hasAudio && !_metronomeEnabled) return;
+    if (hasAudio && _isDirty) {
       final ok = await _renderPreview();
       if (!ok) return;
     }
@@ -627,10 +843,19 @@ class ProjectController extends ChangeNotifier {
     );
     _isPlaying = true;
     notifyListeners();
-    await player.play(from: startDur);
+    if (hasAudio) {
+      await player.play(from: startDur);
+    }
+    if (_metronomeEnabled) {
+      await _metronome?.startLoop(bpm: bpm, fromSample: _playheadSample);
+    }
   }
 
   Future<String?> toggleRecord() async {
+    if (isCountingIn) {
+      cancelCountIn();
+      return null;
+    }
     if (_isRecording) {
       return await _stopRecording();
     } else {
@@ -658,14 +883,31 @@ class ProjectController extends ChangeNotifier {
 
     if (_isPlaying) {
       await player.pause();
+      await _metronome?.stop();
       _isPlaying = false;
     }
 
     _recordStartSample = _playheadSample;
 
-    // Render backing mix before starting simultaneous overdub playback + recording
+    // Render backing mix before count-in & simultaneous overdub
     if (hasAudio && _isDirty) {
       await _renderPreview();
+    }
+
+    // Optional 1-bar count-in (1-2-3-4) when metronome + count-in are enabled
+    if (_metronomeEnabled && _countInEnabled) {
+      final int gen = ++_countInGeneration;
+      final beatDur = Duration(microseconds: (60000000.0 / bpm).round());
+      await _metronome?.playSingleBar(bpm: bpm);
+      for (int beat = 1; beat <= 4; beat++) {
+        if (_countInGeneration != gen) return null;
+        _countInBeat = beat;
+        notifyListeners();
+        await Future<void>.delayed(beatDur);
+      }
+      if (_countInGeneration != gen) return null;
+      _countInBeat = null;
+      notifyListeners();
     }
 
     final startDur = Duration(
@@ -674,11 +916,15 @@ class ProjectController extends ChangeNotifier {
     if (hasAudio) {
       await player.play(from: startDur);
     }
+    if (_metronomeEnabled) {
+      await _metronome?.startLoop(bpm: bpm, fromSample: _recordStartSample);
+    }
 
     try {
       await recorder.startRecording(monitor: _monitorEnabled);
     } catch (e) {
       await player.pause();
+      await _metronome?.stop();
       return 'No se pudo iniciar la grabación: $e';
     }
 
@@ -709,6 +955,7 @@ class ProjectController extends ChangeNotifier {
     if (player != null && player.isPlaying) {
       await player.pause();
     }
+    await _metronome?.stop();
 
     final samples = await recorder?.stopRecording();
     if (samples == null || samples.isEmpty) {
@@ -832,6 +1079,7 @@ class ProjectController extends ChangeNotifier {
     _levelSub?.cancel();
     _recorder?.dispose();
     _player?.dispose();
+    _metronome?.dispose();
     super.dispose();
   }
 }

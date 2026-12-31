@@ -340,6 +340,19 @@ class MasterFx {
     this.compMakeupDb = 0.0,
   });
 
+  factory MasterFx.fromTrackFx(TrackFx fx) => MasterFx(
+        eqOn: fx.eqOn,
+        lowGainDb: fx.lowGainDb,
+        midGainDb: fx.midGainDb,
+        highGainDb: fx.highGainDb,
+        compOn: fx.compOn,
+        compThresholdDb: fx.compThresholdDb,
+        compRatio: fx.compRatio,
+        compAttackMs: fx.compAttackMs,
+        compReleaseMs: fx.compReleaseMs,
+        compMakeupDb: fx.compMakeupDb,
+      );
+
   TrackFx toTrackFx() => TrackFx(
         eqOn: eqOn,
         lowGainDb: lowGainDb,
@@ -402,6 +415,44 @@ class MasterFx {
       compAttackMs: compAttackMs ?? this.compAttackMs,
       compReleaseMs: compReleaseMs ?? this.compReleaseMs,
       compMakeupDb: compMakeupDb ?? this.compMakeupDb,
+    );
+  }
+}
+
+const int kMaxFxHistoryEntries = 50;
+
+class FxHistoryEntry {
+  final String id;
+  final String description;
+  final DateTime timestamp;
+  final TrackFx fx;
+
+  const FxHistoryEntry({
+    required this.id,
+    required this.description,
+    required this.timestamp,
+    required this.fx,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'description': description,
+        'timestamp': timestamp.toUtc().toIso8601String(),
+        'fx': fx.toJson(),
+      };
+
+  factory FxHistoryEntry.fromJson(Map<String, dynamic> json) {
+    final tsRaw = json['timestamp'] as String?;
+    final fxRaw = json['fx'];
+    return FxHistoryEntry(
+      id: (json['id'] as String?) ?? '',
+      description: (json['description'] as String?) ?? 'Cambio de FX',
+      timestamp:
+          (tsRaw != null ? DateTime.tryParse(tsRaw)?.toLocal() : null) ??
+              DateTime.now(),
+      fx: fxRaw is Map<String, dynamic>
+          ? TrackFx.fromJson(fxRaw)
+          : const TrackFx(),
     );
   }
 }
@@ -478,6 +529,7 @@ class Track {
   final bool mute;
   final bool solo;
   final TrackFx fx;
+  final List<FxHistoryEntry> fxHistory;
   final AutoPitchSettings autoPitch;
   final int colorValue;
 
@@ -490,6 +542,7 @@ class Track {
     this.mute = false,
     this.solo = false,
     this.fx = const TrackFx(),
+    this.fxHistory = const [],
     this.autoPitch = const AutoPitchSettings(),
     this.colorValue = 0xFF00C4B4,
   });
@@ -503,6 +556,7 @@ class Track {
         'solo': solo,
         'colorValue': colorValue,
         'fx': fx.toJson(),
+        'fxHistory': fxHistory.map((e) => e.toJson()).toList(),
         'autoPitch': autoPitch.toJson(),
         'clips': clips
             .map((c) => c.toMetadataJson(audioFile: 'clips/${c.id}.wav'))
@@ -514,6 +568,13 @@ class Track {
     List<Clip> clips,
   ) {
     final fxRaw = json['fx'];
+    final fxHistoryRaw = json['fxHistory'];
+    final fxHistory = fxHistoryRaw is List<dynamic>
+        ? fxHistoryRaw
+            .whereType<Map<String, dynamic>>()
+            .map(FxHistoryEntry.fromJson)
+            .toList()
+        : const <FxHistoryEntry>[];
     final apRaw = json['autoPitch'];
     return Track(
       id: (json['id'] as String?) ?? '',
@@ -525,6 +586,7 @@ class Track {
       solo: _asBool(json['solo'], false),
       colorValue: _asInt(json['colorValue'], 0xFF00C4B4),
       fx: fxRaw is Map<String, dynamic> ? TrackFx.fromJson(fxRaw) : const TrackFx(),
+      fxHistory: fxHistory,
       autoPitch: apRaw is Map<String, dynamic>
           ? AutoPitchSettings.fromJson(apRaw)
           : const AutoPitchSettings(),
@@ -539,6 +601,7 @@ class Track {
     bool? mute,
     bool? solo,
     TrackFx? fx,
+    List<FxHistoryEntry>? fxHistory,
     AutoPitchSettings? autoPitch,
     int? colorValue,
   }) {
@@ -551,6 +614,7 @@ class Track {
       mute: mute ?? this.mute,
       solo: solo ?? this.solo,
       fx: fx ?? this.fx,
+      fxHistory: fxHistory ?? this.fxHistory,
       autoPitch: autoPitch ?? this.autoPitch,
       colorValue: colorValue ?? this.colorValue,
     );
@@ -562,7 +626,9 @@ class Project {
   final String name;
   final List<Track> tracks;
   final MasterFx master;
+  final List<FxHistoryEntry> masterFxHistory;
   final int sampleRate;
+  final int bpm;
   final DateTime? updatedAt;
   final String? ownerId; // Ready for Firebase Auth / Phase 4 collaboration
   final List<String> memberIds; // Ready for Phase 4 collaboration
@@ -572,7 +638,9 @@ class Project {
     this.name = 'Proyecto sin título',
     this.tracks = const [],
     this.master = const MasterFx(),
+    this.masterFxHistory = const [],
     this.sampleRate = kSampleRate,
+    this.bpm = 120,
     this.updatedAt,
     this.ownerId,
     this.memberIds = const [],
@@ -595,11 +663,13 @@ class Project {
         'id': id,
         'name': name,
         'sampleRate': sampleRate,
+        'bpm': bpm,
         'updatedAt': (updatedAt ?? DateTime.now()).toUtc().toIso8601String(),
         'durationSec': durationSec,
         'ownerId': ownerId,
         'memberIds': memberIds,
         'master': master.toJson(),
+        'masterFxHistory': masterFxHistory.map((e) => e.toJson()).toList(),
         'tracks': tracks.map((t) => t.toMetadataJson()).toList(),
       };
 
@@ -608,6 +678,8 @@ class Project {
     String? name,
     List<Track>? tracks,
     MasterFx? master,
+    List<FxHistoryEntry>? masterFxHistory,
+    int? bpm,
     DateTime? updatedAt,
     String? ownerId,
     List<String>? memberIds,
@@ -617,7 +689,9 @@ class Project {
       name: name ?? this.name,
       tracks: tracks ?? this.tracks,
       master: master ?? this.master,
+      masterFxHistory: masterFxHistory ?? this.masterFxHistory,
       sampleRate: sampleRate,
+      bpm: bpm ?? this.bpm,
       updatedAt: updatedAt ?? this.updatedAt,
       ownerId: ownerId ?? this.ownerId,
       memberIds: memberIds ?? this.memberIds,
